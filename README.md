@@ -3,10 +3,10 @@
 The Remaster never unlocks achievements during a multiplayer game. This mod makes them work in co-op
 and decides which players get each one.
 
-> **Status: 0.0.1, lightly tested.** In a live co-op session (Steam, Proton, March 2026 build) the
+> **Status: 0.0.2, lightly tested.** In a live co-op session (Steam, Proton, March 2026 build) the
 > first achievements unlocked for both host and client. On the machine whose logs were checked, only
 > `winhttp.dll` was active: "Co-op Achievements" was not enabled in the Mods menu, so the script
-> part has not been exercised yet. Expect bugs. See [Known limits](#known-limits) and
+> part, including the new backfill command, has not been exercised yet. Expect bugs. See [Known limits](#known-limits) and
 > [Testing](#testing-in-co-op).
 
 ## Install
@@ -91,6 +91,41 @@ Removing the locks isn't enough, because in co-op most triggers run only on the 
 | Archivist | **Everyone** | Each machine checks the shared audio log counter every few seconds. |
 | Hacks, psi powers, weapon modification, skill levels | **Whoever's machine fires them** | Left as the game does it. See Known limits. |
 
+### Manual backfill
+
+For a co-op campaign that was already under way before you installed the mod, or anything a player
+missed, there is a command. It never runs by itself. During a co-op session, open the console and
+type:
+
+```
+set mpach_backfill 1
+```
+
+Your game then works out which achievements the current state already proves **for your own
+player** and unlocks them. A message on screen says how many qualified, and `kexengine.log` lists
+them. Each player runs it on their own game. Running it again is harmless: unlocking something you
+already have does nothing.
+
+To put it on a key instead, add a line like `bind f9+alt "set mpach_backfill 1"` to `user.bnd` in
+the save folder.
+
+Only what the game state proves is granted:
+
+| Source | Achievements |
+|---|---|
+| Your own character | Career (your Service branch), the 14 "reach level 6" skills and stats, Service Pack (4 OS upgrades) |
+| How far the campaign is | Story steps the game can't be progressed without: Welcome aboard (on MedSci 2 or later), Into the guts and Hard Reboot (past Engineering), Antitoxin (on Operations or later), Backdoor attack (on Recreation or later), Primary Data Loop Compromised (on Command or later), Mind Blowing (on the SHODAN level) |
+| Campaign counters | I'm a lover (all four rooms visited), Archivist (139 logs) |
+
+Not backfilled, because they leave no trace: kills, hacks, psi powers, weapon modification,
+Strange Bedfellows, the optional story ones (Join us?, Little Rebellion, Egg Hunt) and the ending.
+
+The story steps are judged from the deck you are standing on, so run the command as far into the
+campaign as you have got. Someone who joins a late-game session and runs it gets the story
+achievements up to that point.
+
+The console's `set` command is not a cheat command and does not disable achievements.
+
 ### Deus Ex Machina stays single player
 
 "Complete the game from start to finish on Impossible difficulty" still has to be earned in single
@@ -124,9 +159,11 @@ touches `SystemShock2Remastered.exe`, and it doesn't change any file on disk.
 
 ## Known limits
 
+- **The backfill command is untested.** The console's `set` reaching the script is confirmed from
+  the game's code, not from a live session.
 - **The script has not been run yet.** It was checked by hand against Nightdive's scripts and the
   engine's function tables. A mistake would show as a script error in `kexengine.log` right after
-  `mp_achievements.nut 0.0.1 loading`. If that line is missing, the mod isn't enabled: the game's
+  `mp_achievements.nut 0.0.2 loading`. If that line is missing, the mod isn't enabled: the game's
   `stdout.txt` lists it under "All mods in folder" but not under "Mods to load".
 - **With only `winhttp.dll`** (mod not enabled), achievements unlock on whichever machine the game
   fires them. In the first test the career achievement fired on the choosing player's own machine.

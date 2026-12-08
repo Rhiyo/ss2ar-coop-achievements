@@ -1,6 +1,6 @@
 {
 	"title": "Co-op Achievements",
-	"version": "0.0.1",
+	"version": "0.0.2",
 	"description": "Makes achievements work in co-op. Story achievements go to everyone in the session, kill achievements go to whoever made the kill, career and ending achievements match each player's own branch. Every player needs this mod enabled AND winhttp.dll in the game folder (on Linux/Steam Deck also the launch option WINEDLLOVERRIDES=\"winhttp=n,b\" %command%). Does nothing in single player.",
 	"author": "Rhiyo",
 	"requirements": []

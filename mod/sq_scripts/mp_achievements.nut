@@ -13,6 +13,8 @@
 //      ("Player"). Kills made by other players are detected here and sent to the killer, whose
 //      machine checks the killer-side conditions (psi active, fusion cannon modification).
 //    * Archivist is checked on every machine from the AudioLogCount quest variable.
+//    * Manual backfill: `set mpach_backfill 1` in the console unlocks what the player's own character
+//      and the campaign's progress already prove. It never runs automatically.
 //
 //  Needs Nightdive's own "System Shock 2: 25th Anniversary Remaster" mod enabled (it provides the ND
 //  script library this file builds on).
@@ -22,7 +24,7 @@
 //
 //============================================================================================================
 
-print("[MPAch] mp_achievements.nut 0.0.1 loading");
+print("[MPAch] mp_achievements.nut 0.0.2 loading");
 
 if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 	print("[MPAch] Nightdive's remaster mod (ND script library) is not loaded - co-op achievements disabled");
@@ -30,7 +32,7 @@ if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 }
 
 ::MPAch <- {
-	VERSION = "0.0.1",
+	VERSION = "0.0.2",
 
 	// Relayed to everyone in the session when any machine unlocks them.
 	SHARED = {
@@ -58,6 +60,39 @@ if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 
 	// "You can't see me": the allobjs module calls ShockPsi.IsInvisibleWithGracePeriod(200).
 	INVISIBLE_GRACE_MS = 200,
+
+	// Manual backfill (console: set mpach_backfill 1).
+	BACKFILL_CONFIG = "mpach_backfill",
+
+	// Story achievements the campaign must have passed to be on a given deck. Stage numbers come
+	// from MPAch.Stage(). Only steps the game cannot be progressed without.
+	STORY_BY_STAGE = [
+		[2, "SS2R_WELCOME_ABOARD_SOLDIER"],   // left Cryo Recovery B (on MedSci 2 or later)
+		[4, "SS2R_INTO_THE_GUTS"],            // went through Engineering
+		[4, "SS2R_HARD_REBOOT"],              // engine core restarted, lifts to Hydroponics work
+		[5, "SS2R_ANTITOXIN"],                // lift shaft cleared, Operations reachable
+		[6, "SS2R_BACKDOOR_ATTACK"],          // sim units reprogrammed, Recreation reachable
+		[7, "SS2R_PRIM_DATA_LOOP_COMP"],      // transmission sent, Command reachable
+		[10, "SS2R_MIND_BLOWING"],            // brain of the Many destroyed, SHODAN level
+	],
+
+	// Level 6 achievements, in the order the engine checks them.
+	LEVEL6 = [
+		["BaseWeaponDesc", "Conventional", "SS2R_LOCK_AND_LOAD"],
+		["BaseWeaponDesc", "Energy", "SS2R_POWERED_UP"],
+		["BaseWeaponDesc", "Heavy", "SS2R_BIGGER_IS_BETTER"],
+		["BaseWeaponDesc", "Annelid", "SS2R_HOW_EXTRAORDINARY"],
+		["BaseTechDesc", "Hack", "SS2R_LOOK_AT_YOU_HACKER"],
+		["BaseTechDesc", "Repair", "SS2R_MISTER_FIX_IT"],
+		["BaseTechDesc", "Modify", "SS2R_CUSTOM_FIRMWARE"],
+		["BaseTechDesc", "Maintain", "SS2R_I_LOOK_AFTER_MY_THINGS"],
+		["BaseTechDesc", "Research", "SS2R_WHERES_MY_MICROSCOPE"],
+		["BaseStatsDesc", "STR", "SS2R_STRONGMAN"],
+		["BaseStatsDesc", "END", "SS2R_I_CAN_TAKE_IT"],
+		["BaseStatsDesc", "PSI", "SS2R_FREE_YOUR_MIND"],
+		["BaseStatsDesc", "AGI", "SS2R_QUICKSILVER"],
+		["BaseStatsDesc", "CYB", "SS2R_CYBERPUNK"],
+	],
 
 	m_archivistDone = false,
 };
@@ -254,6 +289,104 @@ function MPAch::CheckArchivist(why)
 }
 
 //------------------------------------------------------------------------------------------------------------
+//  Manual backfill
+//
+//  Never runs by itself. A player types `set mpach_backfill 1` in the console during a co-op session;
+//  that player's machine then works out which achievements the state of their own character and of
+//  the campaign already proves, and unlocks them. Unlocking something already unlocked does nothing.
+//
+//  Kills, hacks, psi use and other one-off actions leave no trace in the game state, so they cannot
+//  be backfilled.
+//------------------------------------------------------------------------------------------------------------
+
+// How far the campaign has come, from the map being played. Decks are only reachable in this order.
+function MPAch::Stage()
+{
+	local m = ND.GetMapName();
+	if (m == "medsci1") return 1;
+	if (m == "medsci2") return 2;
+	if (m == "eng1") return 3;          // the "Into the guts" trigger is at this map's entrance
+	if (m == "eng2") return 4;
+	if (m.find("hydro") == 0) return 4;
+	if (m.find("ops") == 0) return 5;
+	if (m.find("rec") == 0) return 6;
+	if (m.find("command") == 0) return 7;
+	if (m.find("rick") == 0) return 8;
+	if (m == "many") return 9;
+	if (m == "shodan") return 10;
+	return 0;                           // earth, station, anything unknown
+}
+
+// Returns the list of achievement ids that qualified.
+function MPAch::Backfill()
+{
+	local got = [];
+	local me = MPAch.LocalPlayer();
+	if (!me) return got;
+	local stage = MPAch.Stage();
+	MPAch.Log(MPAch.Role() + ": manual backfill, map " + ND.GetMapName() + ", stage " + stage);
+
+	local grant = function(id, why) {
+		got.push(id);
+		MPAch.RealUnlock(id, "backfill: " + why);
+	};
+
+	// --- this player's own character ---
+	if (stage >= 1 && Property.PossessedSimple(me, "Service")) {
+		local svc = Property.Get(me, "Service");
+		if (typeof svc == "integer" && svc >= 0 && svc <= 2) {
+			grant(MPAch.CAREER_BY_SERVICE[svc], "Service=" + svc);
+		}
+	}
+	foreach (row in MPAch.LEVEL6) {
+		if (Property.Possessed(me, row[0])) {
+			local v = Property.Get(me, row[0], row[1]);
+			if (typeof v == "integer" && v >= 6) {
+				grant(row[2], row[1] + " is " + v);
+			}
+		}
+	}
+	if (Property.Possessed(me, "TraitsDesc")) {
+		local all = true;
+		for (local i = 1; i <= 4; i++) {
+			local t = Property.Get(me, "TraitsDesc", "Trait " + i);
+			if (typeof t != "integer" || t == 0) all = false;
+		}
+		if (all) grant("SS2R_SERVICE_PACK", "4 OS upgrades");
+	}
+
+	// --- the shared campaign ---
+	foreach (row in MPAch.STORY_BY_STAGE) {
+		if (stage >= row[0]) grant(row[1], "campaign is at stage " + stage);
+	}
+	if (Quest.Get("SimLoveCount") >= 4) grant("SS2R_IM_A_LOVER", "SimLoveCount");
+	if (Quest.Get("AudioLogCount") >= MPAch.ARCHIVIST_LOGS) grant("SS2R_ARCHIVIST", "AudioLogCount");
+
+	return got;
+}
+
+function MPAch::OnBackfillCommand()
+{
+	local text;
+	if (!MPAch.IsMP()) {
+		text = "Co-op Achievements: backfill only works in a co-op session.";
+	} else {
+		try {
+			local got = MPAch.Backfill();
+			text = "Co-op Achievements: backfill done, " + got.len() + " achievement(s) qualify.";
+		} catch (e) {
+			MPAch.Log("backfill failed: " + e);
+			text = "Co-op Achievements: backfill failed, see kexengine.log.";
+		}
+	}
+	MPAch.Log(text);
+	try {
+		ND.g_PlayerCore.PlayerMessage(text, 6000);
+	} catch (e) {
+	}
+}
+
+//------------------------------------------------------------------------------------------------------------
 //  Kills
 //------------------------------------------------------------------------------------------------------------
 
@@ -378,6 +511,8 @@ class ND.MPAchHandler {
 			ND.g_PlayerCore.Subscribe(this, "MPAchUnlock");
 			ND.g_PlayerCore.Subscribe(this, "MPAchKill");
 			ND.g_PlayerCore.Subscribe(this, "MPAchEvent");
+			// PlayerCore polls this config value every frame and calls OnConfigChange when it changes.
+			ND.g_PlayerCore.ConfigSubscribe(this, MPAch.BACKFILL_CONFIG);
 			MPAch.Log(MPAch.Role() + ": handler ready, player " + MPAch.LocalPlayer());
 		} catch (e) {
 			MPAch.Log("handler init failed: " + e);
@@ -394,6 +529,15 @@ class ND.MPAchHandler {
 			MPAch.CheckArchivist("audio log count");
 		} catch (e) {
 		}
+	}
+
+	// Console: set mpach_backfill 1
+	function OnConfigChange(config, value)
+	{
+		if (config != MPAch.BACKFILL_CONFIG || value == 0) return;
+		// Back to 0 first, so the command can be used again and a failure below cannot repeat it.
+		Debug.Command("set", MPAch.BACKFILL_CONFIG + " 0");
+		MPAch.OnBackfillCommand();
 	}
 
 	function OnMPAchUnlock(m)
