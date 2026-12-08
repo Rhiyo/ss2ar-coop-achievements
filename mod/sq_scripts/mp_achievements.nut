@@ -45,7 +45,6 @@ if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 		SS2R_EGG_HUNT = true,
 		SS2R_JOIN_US = true,
 		SS2R_IM_A_LOVER = true,
-		SS2R_DEUS_EX_MACHINA = true,
 		SS2R_ARCHIVIST = true,
 		SS2R_STRANGE_BEDFELLOWS = true,
 	},

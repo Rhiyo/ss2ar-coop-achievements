@@ -85,11 +85,21 @@ Removing the locks isn't enough, because in co-op most triggers run only on the 
 | Story / progress | **Everyone in the session** | The machine that fires the trigger unlocks it and relays it to every other player. Co-op progress is shared, so the achievement is too. |
 | Career choice | **Each player, for their own branch** | The door trigger becomes an event sent to every machine. Each machine reads its own player's Service (Marines/Navy/OSA) and unlocks that one. A player with no branch set yet gets nothing. |
 | Ending (Captain/Striker/Mastermind) | **Each player, for their own branch** | Same event mechanism. |
-| Deus Ex Machina | **Everyone** | Same conditions as the original (Impossible, difficulty never changed), then relayed. |
+| Deus Ex Machina | **Single player only** | Left alone on purpose. See below. |
 | Kills | **The player who made the kill** | A script on every monster works out the killer with Nightdive's rules (the same `CulpableFor` / `CurWeapon` / `Firer` links and the same archetypes). The machine that owns the monster checks the victim-side conditions (robot hit by armor-piercing, frozen, weapon type). It then tells the killer's machine, which checks the killer-side conditions (invisible within the last 200 ms, Fusion Cannon at modification level 2) and unlocks. |
 | Strange Bedfellows | **Everyone** | The game doesn't record who charmed the monster, so the charmer can't be credited alone. |
 | Archivist | **Everyone** | Each machine checks the shared audio log counter every few seconds. |
 | Hacks, psi powers, weapon modification, skill levels | **Whoever's machine fires them** | Left as the game does it. See Known limits. |
+
+### Deus Ex Machina stays single player
+
+"Complete the game from start to finish on Impossible difficulty" still has to be earned in single
+player. Co-op has no difficulty choice: it always runs on its own fifth setting ("Multiplayer"),
+which is mostly Hard's numbers with Impossible's psi pool, plus respawns. The game's check asks for
+Impossible, so it never passes in co-op.
+
+This mod doesn't change that. Deciding what a co-op run would have to look like to count as
+Impossible is a judgement call about game balance, and that is out of scope here.
 
 ## How it works
 
