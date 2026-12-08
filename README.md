@@ -12,7 +12,8 @@ and decides which players get each one.
 ## Install
 
 Every player in the co-op session needs both parts. Download them from the
-[Releases](../../releases) page.
+[Releases](../../releases) page or from
+[Nexus Mods](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/26).
 
 1. Extract the release zip into the game folder (the one with `SystemShock2Remastered.exe`). The zip
    mirrors the game's layout:
