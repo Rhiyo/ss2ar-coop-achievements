@@ -29,8 +29,10 @@ Every player in the co-op session needs both parts. Download them from the
    ```
 
    Without it, Proton uses its own winhttp and the fix never loads.
-4. Start the game and enable **Co-op Achievements** in the Mods menu. Keep Nightdive's own
-   "System Shock 2: 25th Anniversary Remaster" mod enabled: this mod uses its script library.
+4. Start the game and open the Mods menu. It isn't on the main menu: go to **New Game** first and
+   you'll find **Mods** there. Enable **Co-op Achievements**, then press **Apply**. If you leave
+   without pressing Apply, the mod stays off. Keep Nightdive's own "System Shock 2: 25th Anniversary
+   Remaster" mod enabled: this mod uses its script library.
 
 From a source checkout on Linux, `./install.sh` builds and copies both files for the default Steam library
 (`./install.sh /path/to/game` for another location, `./install.sh --uninstall` to remove).
