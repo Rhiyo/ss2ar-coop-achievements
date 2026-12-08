@@ -3,9 +3,10 @@
 The Remaster never unlocks achievements during a multiplayer game. This mod makes them work in co-op
 and decides which players get each one.
 
-> **Status: 0.0.1, untested in a live game.** The native patch passes an offline test against the
-> Steam exe (build of March 2026). The script has not been compiled or run yet, and nothing has been
-> tried in a real co-op session. Expect bugs. See [Known limits](#known-limits) and
+> **Status: 0.0.1, lightly tested.** In a live co-op session (Steam, Proton, March 2026 build) the
+> first achievements unlocked for both host and client. On the machine whose logs were checked, only
+> `winhttp.dll` was active: "Co-op Achievements" was not enabled in the Mods menu, so the script
+> part has not been exercised yet. Expect bugs. See [Known limits](#known-limits) and
 > [Testing](#testing-in-co-op).
 
 ## Install
@@ -13,8 +14,14 @@ and decides which players get each one.
 Every player in the co-op session needs both parts. Download them from the
 [Releases](../../releases) page.
 
-1. Copy `winhttp.dll` into the game folder, next to `SystemShock2Remastered.exe`.
-2. Copy `mp_achievements.kpf` into the game's `mods/` folder.
+1. Extract the release zip into the game folder (the one with `SystemShock2Remastered.exe`). The zip
+   mirrors the game's layout:
+
+   ```
+   winhttp.dll                  -> next to SystemShock2Remastered.exe
+   mods/mp_achievements.kpf     -> the game's mods/ folder
+   ```
+2. Nothing is overwritten: the game ships neither file.
 3. **Linux / Steam Deck only:** set the Steam launch option
 
    ```
@@ -25,7 +32,7 @@ Every player in the co-op session needs both parts. Download them from the
 4. Start the game and enable **Co-op Achievements** in the Mods menu. Keep Nightdive's own
    "System Shock 2: 25th Anniversary Remaster" mod enabled: this mod uses its script library.
 
-On Linux, `./install.sh` does steps 1–2 for the default Steam library
+From a source checkout on Linux, `./install.sh` builds and copies both files for the default Steam library
 (`./install.sh /path/to/game` for another location, `./install.sh --uninstall` to remove).
 
 To uninstall by hand, delete the two files and remove the launch option.
@@ -105,9 +112,12 @@ touches `SystemShock2Remastered.exe`, and it doesn't change any file on disk.
 
 ## Known limits
 
-- **The script has not been compiled or run.** It was checked by hand against Nightdive's scripts and
-  the engine's function tables. A mistake would show as a script error in `kexengine.log` right after
-  `mp_achievements.nut 0.0.1 loading`.
+- **The script has not been run yet.** It was checked by hand against Nightdive's scripts and the
+  engine's function tables. A mistake would show as a script error in `kexengine.log` right after
+  `mp_achievements.nut 0.0.1 loading`. If that line is missing, the mod isn't enabled: the game's
+  `stdout.txt` lists it under "All mods in folder" but not under "Mods to load".
+- **With only `winhttp.dll`** (mod not enabled), achievements unlock on whichever machine the game
+  fires them. In the first test the career achievement fired on the choosing player's own machine.
 - **An extra mod may itself disable achievements.** The engine has a "packages were loaded" lockout.
   The five stock mods don't trip it, but that isn't confirmed for a sixth mod enabled through the
   Mods menu. If it trips, `mpach.log` shows `REFUSED` with `mods-loaded flag=1`.

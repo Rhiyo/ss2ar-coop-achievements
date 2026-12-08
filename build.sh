@@ -12,4 +12,13 @@ x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -shared -s \
 rm -f dist/mp_achievements.kpf
 (cd mod && zip -q -0 -r -D ../dist/mp_achievements.kpf modinfo.json sq_scripts)
 
+# Release zip mirrors the game folder: extract it into the game directory.
+VERSION=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' mod/modinfo.json)
+rm -rf dist/pkg dist/ss2ar-coop-achievements-*.zip
+mkdir -p dist/pkg/mods
+cp dist/winhttp.dll dist/pkg/
+cp dist/mp_achievements.kpf dist/pkg/mods/
+(cd dist/pkg && zip -q -r "../ss2ar-coop-achievements-$VERSION.zip" winhttp.dll mods)
+rm -rf dist/pkg
+
 echo "built:"; ls -l dist
