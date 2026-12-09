@@ -1,0 +1,176 @@
+<rml>
+
+    <head>
+        <title>Custom Difficulty</title>
+        <link type="text/rcss" href="rml.rcss" />
+        <link type="text/rcss" href="sprites.rcss" />
+        <link type="text/rcss" href="shock2.rcss" />
+        <link type="text/template" href="tmpl/gamepad_disconnected.rml" />
+
+        <style>
+            .dialog_contents {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+            }
+
+            div.cd_state {
+                font-family: "Square721 BT";
+                font-size: 24dp;
+                color: #c7c8d1;
+                text-align: center;
+                margin-top: 12dp;
+            }
+
+            div.cd_note {
+                font-family: "Square721 BT";
+                font-size: 18dp;
+                line-height: 24dp;
+                color: #6c6cb1;
+                text-align: center;
+                width: 900dp;
+                margin-top: 10dp;
+                margin-bottom: 20dp;
+            }
+
+            kex_button.legend.cd_btn.cd_wide {
+                width: 420dp;
+            }
+
+            div.cd_presets {
+                display: flex;
+                flex-direction: row;
+                justify-content: center;
+                gap: 4dp;
+                margin-bottom: 8dp;
+            }
+
+            kex_button.legend.cd_btn {
+                width: 192dp;
+                height: 84dp;
+                font-size: 17dp;
+            }
+
+            kex_button.legend.cd_btn.selected {
+                decorator: ninepatch(lb-g-h, lb-g-h-inner);
+                color: #dedbff;
+            }
+
+            div.cd_heading {
+                font-family: "Square721 Dm";
+                font-size: 24dp;
+                color: #6c6cb1;
+                text-align: center;
+                margin-top: 28dp;
+                margin-bottom: 14dp;
+            }
+
+            div.cd_list {
+                width: 1010dp;
+                height: 440dp;
+                overflow-y: scroll;
+            }
+        </style>
+    </head>
+
+    <body class="transparent modal">
+        <div class="dialog" data-model="shock2_options">
+            <div class="dialog_light"></div>
+            <div class="dialog_title">Custom Difficulty</div>
+            <div class="dialog_contents">
+                <div class="cd_state">{{ cd_name }}</div>
+                <div class="cd_note" data-if="cd_mp == 0">The hardest standard difficulty whose minimums your settings all meet.
+                    The game uses it for achievements and anything else that depends on the game's
+                    original difficulty presets. "Custom" alone means some setting is easier than
+                    Easy; the game then treats it as Easy. "(Multiplayer)" means the settings are
+                    exactly the ones co-op uses.</div>
+                <div class="cd_note" data-if="cd_mp == 1">Co-op normally uses the Multiplayer preset. These settings
+                    apply to everyone when you start a new co-op game as host, and are saved with
+                    it. Every player needs this mod installed.</div>
+                <div class="cd_list">
+                    <div class="cd_heading">Presets</div>
+                    <div class="cd_presets">
+                        <kex_button class="legend nav_auto cd_btn" data-class-selected="cd_preset == 5"
+                            data-event-click="cd_preset = 5" autofocus>Multiplayer</kex_button>
+                        <kex_button class="legend nav_auto cd_btn" data-class-selected="cd_preset == 1"
+                            data-event-click="cd_preset = 1">$easy</kex_button>
+                        <kex_button class="legend nav_auto cd_btn" data-class-selected="cd_preset == 2"
+                            data-event-click="cd_preset = 2">$normal</kex_button>
+                        <kex_button class="legend nav_auto cd_btn" data-class-selected="cd_preset == 3"
+                            data-event-click="cd_preset = 3">$hard</kex_button>
+                        <kex_button class="legend nav_auto cd_btn" data-class-selected="cd_preset == 4"
+                            data-event-click="cd_preset = 4">$impossible</kex_button>
+                    </div>
+                    <div data-if="cd_mp == 1">
+                        <div class="cd_heading">Death Without an Active Reconstruction Machine</div>
+                        <div class="cd_presets">
+                            <kex_button class="legend nav_auto cd_btn cd_wide" data-class-selected="cd_death == 0"
+                                data-event-click="cd_death = 0">Respawn on the level</kex_button>
+                            <kex_button class="legend nav_auto cd_btn cd_wide" data-class-selected="cd_death == 1"
+                                data-event-click="cd_death = 1">Stay dead until revived</kex_button>
+                        </div>
+                        <div class="cd_note">Stay dead: you spectate your team until someone activates
+                            the deck's reconstruction machine or the team reaches a new deck. If
+                            everyone is dead, the game is over. Every player needs both the mod's
+                            DLL and its "Custom Difficulty" entry enabled under Mods.</div>
+                    </div>
+                    <div class="cd_heading">Modify Difficulty Settings</div>
+                    <label class="range">
+                        Upgrade cost (cyber modules)
+                        <div class="value">x{{ cd_cost | format(2) }}</div>
+                        <input class="nav_auto" type="range" name="cd_cost" min="0.05" max="3.0" step="0.05"
+                            data-value="cd_cost" />
+                    </label>
+                    <label class="range">
+                        Starting hit points
+                        <div class="value">{{ cd_hp | format(0) }}</div>
+                        <input class="nav_auto" type="range" name="cd_hp" min="1" max="300" step="1"
+                            data-value="cd_hp" />
+                    </label>
+                    <label class="range">
+                        Hit points per Endurance point
+                        <div class="value">{{ cd_hp_end | format(0) }}</div>
+                        <input class="nav_auto" type="range" name="cd_hp_end" min="1" max="30" step="1"
+                            data-value="cd_hp_end" />
+                    </label>
+                    <label class="range">
+                        Starting psi points
+                        <div class="value">{{ cd_psi | format(0) }}</div>
+                        <input class="nav_auto" type="range" name="cd_psi" min="1" max="100" step="1"
+                            data-value="cd_psi" />
+                    </label>
+                    <label class="range">
+                        Psi points per Psi stat point
+                        <div class="value">{{ cd_psi_stat | format(0) }}</div>
+                        <input class="nav_auto" type="range" name="cd_psi_stat" min="1" max="50" step="1"
+                            data-value="cd_psi_stat" />
+                    </label>
+                    <label class="range">
+                        Loot removed
+                        <div class="value">{{ cd_loot | format(0) }}%</div>
+                        <input class="nav_auto" type="range" name="cd_loot" min="0" max="100" step="5"
+                            data-value="cd_loot" />
+                    </label>
+                    <label class="range">
+                        Replicator prices (x0 = free)
+                        <div class="value">x{{ cd_repl | format(2) }}</div>
+                        <input class="nav_auto" type="range" name="cd_repl" min="0.0" max="3.0" step="0.05"
+                            data-value="cd_repl" />
+                    </label>
+                    <input type="checkbox" class="nav_auto" name="cd_rez_on"
+                        data-checked="cd_rez_on">Reconstruction costs 10 nanites</input>
+                </div>
+            </div>
+            <div class="dialog_buttons">
+                <div class="dialog_help">
+                    <kex_cicon value="kscan_escape" />
+                    <kex_cicon value="ijsb_cancel" />$back
+                </div>
+                <div class="dialog_help">
+                    <kex_cicon value="imsb_left" />
+                    <kex_cicon value="ijsb_confirm" />$select
+                </div>
+            </div>
+        </div>
+    </body>
+</rml>

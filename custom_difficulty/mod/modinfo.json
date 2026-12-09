@@ -1,0 +1,7 @@
+{
+	"title": "Custom Difficulty",
+	"version": "0.0.3",
+	"description": "Adds a Custom Difficulty screen to the game's menus (New Game, Options, and the host's co-op lobby), with a slider for every number the difficulty controls, and the co-op option \"Stay dead until revived\" with spectating. Needs custom_difficulty.dll in the mods folder and winhttp.dll in the game folder (on Linux/Steam Deck also the launch option WINEDLLOVERRIDES=\"winhttp=n,b\" %command%). Restart the game after switching it on or off. In co-op every player needs it.",
+	"author": "Rhiyo",
+	"requirements": []
+}

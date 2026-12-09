@@ -1,0 +1,87 @@
+/* Offline test for custom_difficulty.dll (run under Wine or Windows):
+ *   cdtest.exe <SystemShock2Remastered.exe> <custom_difficulty.dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <out dir>
+ * Maps the game exe as an image (no code runs) and checks that every address the mod uses
+ * holds the expected bytes, tests the difficulty classification, and applies the menu
+ * edits to the game's own menu files, writing the results to <out dir>. */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int (*selftest_fn)(HMODULE, const char *);
+typedef char *(*patch_fn)(const char *, const char *, size_t, size_t *);
+typedef int (*classify_fn)(const float *);
+
+static char *slurp(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    *n = (size_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *b = malloc(*n + 1);
+    if (fread(b, 1, *n, f) != *n) { fclose(f); return NULL; }
+    b[*n] = 0;
+    fclose(f);
+    return b;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 7) { printf("usage: cdtest <game exe> <dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <out dir>\n"); return 2; }
+    int fails = 0;
+    HMODULE game = LoadLibraryExA(argv[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
+    if (!game) { printf("FAIL: cannot map game exe (%lu)\n", GetLastError()); return 1; }
+    HMODULE dll = LoadLibraryA(argv[2]);
+    if (!dll) { printf("FAIL: cannot load dll (%lu)\n", GetLastError()); return 1; }
+
+    selftest_fn st = (selftest_fn)GetProcAddress(dll, "cd_selftest");
+    patch_fn patch = (patch_fn)GetProcAddress(dll, "cd_test_patch");
+    classify_fn classify = (classify_fn)GetProcAddress(dll, "cd_test_classify");
+    if (!st || !patch || !classify) { printf("FAIL: test exports missing\n"); return 1; }
+
+    int r = st(game, "cdtest.log");
+    if (r == 3) printf("ok:   all byte checks pass and the menu file interface was found\n");
+    else { printf("FAIL: cd_selftest returned %d (1=byte checks, 2=file interface); see cdtest.log\n", r); fails++; }
+
+    /* cost, hp, hp/END, psi, psi/PSI, loot, replicator, reconstruction -> tier + 10*exact */
+    static const struct { float v[8]; int want; const char *what; } C[] = {
+        {{0.85f, 45, 10, 10, 16, 0, 0.85f, 0}, 11, "Easy exactly"},
+        {{1.00f, 30, 5, 5, 10, 0, 1.00f, 10}, 22, "Normal exactly"},
+        {{1.40f, 24, 3, 3, 8, 30, 1.25f, 10}, 33, "Hard exactly"},
+        {{1.80f, 7, 3, 1, 5, 75, 2.00f, 10}, 44, "Impossible exactly"},
+        {{1.40f, 24, 3, 1, 5, 30, 1.25f, 0}, 51, "Multiplayer exactly -> counts as Easy (free reconstruction)"},
+        {{1.00f, 30, 5, 5, 10, 0, 0.85f, 10}, 1, "Normal except replicator at Easy -> Easy (Custom)"},
+        {{1.00f, 31, 5, 5, 10, 0, 1.00f, 10}, 1, "Normal but 1 more hit point -> Easy (Custom)"},
+        {{1.00f, 29, 5, 5, 10, 0, 1.00f, 10}, 2, "Normal but 1 fewer hit point -> Normal (Custom)"},
+        {{3.00f, 1, 1, 1, 1, 100, 3.00f, 10}, 4, "everything at its hardest -> Impossible (Custom)"},
+        {{0.05f, 300, 30, 100, 50, 0, 0.00f, 0}, 0, "story mode -> Custom"},
+        {{1.80f, 7, 3, 1, 5, 70, 2.00f, 10}, 3, "Impossible but loot 70% -> Hard (Custom)"},
+        {{0.50f, 100, 20, 20, 30, 0, 0.50f, 0}, 0, "everything at its easiest -> Custom"},
+        {{0.85f, 46, 10, 10, 16, 0, 0.85f, 0}, 0, "Easy but 1 more hit point -> Custom"},
+        {{1.4000001f, 24, 3, 3, 8, 30, 1.2499999f, 10}, 33, "Hard with float noise"},
+    };
+    for (size_t i = 0; i < sizeof C / sizeof C[0]; i++) {
+        int got = classify(C[i].v);
+        if (got == C[i].want) printf("ok:   %-52s = %d\n", C[i].what, got);
+        else { printf("FAIL: %s: got %d, want %d\n", C[i].what, got, C[i].want); fails++; }
+    }
+
+    static const char *names[3] = {"new_game.rml", "options.rml", "multi_create_lobby.rml"};
+    for (int k = 0; k < 3; k++) {
+        size_t n, on;
+        char *src = slurp(argv[3 + k], &n);
+        if (!src) { printf("FAIL: cannot read %s\n", argv[3 + k]); fails++; continue; }
+        char *out = patch(names[k], src, n, &on);
+        if (on == n && memcmp(out, src, n) == 0) { printf("FAIL: %s was not edited\n", names[k]); fails++; continue; }
+        char path[600];
+        snprintf(path, sizeof path, "%s\\%s", argv[6], names[k]);
+        FILE *f = fopen(path, "wb");
+        if (f) { fwrite(out, 1, on, f); fclose(f); }
+        printf("ok:   %s edited (%u -> %u bytes)\n", names[k], (unsigned)n, (unsigned)on);
+    }
+
+    printf(fails ? "\nCDTEST FAILED (%d)\n" : "\nCDTEST PASSED\n", fails);
+    return fails ? 1 : 0;
+}

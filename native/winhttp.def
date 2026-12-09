@@ -49,4 +49,3 @@ EXPORTS
     WinHttpWebSocketShutdown
     WinHttpWriteData
     WinHttpWriteProxySettings
-    mpach_selftest

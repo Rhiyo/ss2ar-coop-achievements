@@ -1,0 +1,7 @@
+{
+	"title": "Co-op Body Fix",
+	"version": "0.0.3",
+	"description": "Fixes a co-op bug: after loading a save, the bodies of enemies that were already dead are missing for every player except the host, so they cannot be seen or looted. Script only - no DLL needed. Only players who join someone else's game need it, but it is harmless for the host. Does nothing in single player.",
+	"author": "Rhiyo",
+	"requirements": []
+}

@@ -24,7 +24,7 @@
 //
 //============================================================================================================
 
-print("[MPAch] mp_achievements.nut 0.0.2 loading");
+print("[MPAch] mp_achievements.nut 0.0.3 loading");
 
 if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 	print("[MPAch] Nightdive's remaster mod (ND script library) is not loaded - co-op achievements disabled");
@@ -32,7 +32,7 @@ if (!("ND" in getroottable()) || !("g_PlayerCore" in ::ND)) {
 }
 
 ::MPAch <- {
-	VERSION = "0.0.2",
+	VERSION = "0.0.3",
 
 	// Relayed to everyone in the session when any machine unlocks them.
 	SHARED = {
@@ -269,6 +269,14 @@ function MPAch::EvaluateEvent(kind, me)
 		}
 		MPAch.RealUnlock(MPAch.CAREER_BY_SERVICE[svc], "career event, Service=" + svc);
 	} else if (kind == "finish") {
+		// The game's own check (achievements.nut) needs Difficulty 4, and co-op always runs on 5.
+		// Custom Difficulty records "CDiffImpossible" = 1 when the host started this session on
+		// Impossible or Impossible (Custom) with "Stay dead until revived"; the settings can't change
+		// during a co-op game, so that covers the whole run.
+		local imp = 0;
+		try { if (Quest.Exists("CDiffImpossible")) imp = Quest.Get("CDiffImpossible"); } catch (e) {}
+		if (imp == 1) MPAch.RealUnlock("SS2R_DEUS_EX_MACHINA", "finish event, session counts as Impossible (Custom Difficulty)");
+		else MPAch.Log(MPAch.Role() + ": finish event, session does not count as Impossible - no Deus Ex Machina");
 		if (svc == null) svc = Property.Get(me, "Service");
 		if (svc == null || svc < 0 || svc > 2) {
 			MPAch.Log(MPAch.Role() + ": finish event, unknown Service " + svc);

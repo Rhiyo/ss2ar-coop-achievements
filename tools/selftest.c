@@ -1,7 +1,7 @@
-/* Offline test for winhttp.dll (run under Wine or Windows):
- *   selftest.exe <path to SystemShock2Remastered.exe> <path to winhttp.dll>
+/* Offline test for the loader and the co-op achievements DLL (run under Wine or Windows):
+ *   selftest.exe <SystemShock2Remastered.exe> <winhttp.dll> <mp_achievements.dll>
  * Maps the game exe as an image (no code runs), runs the patcher on it, and checks the
- * resulting bytes. Also calls a winhttp export through the proxy to check forwarding. */
+ * resulting bytes. Also calls a winhttp export through the loader to check forwarding. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -23,13 +23,15 @@ static uint8_t *find(uint8_t *b, size_t n, const uint8_t *p, const char *m, size
 
 int main(int argc, char **argv)
 {
-    if (argc < 3) { printf("usage: selftest <game exe> <winhttp.dll>\n"); return 2; }
+    if (argc < 4) { printf("usage: selftest <game exe> <winhttp.dll> <mp_achievements.dll>\n"); return 2; }
     int fails = 0;
 
     HMODULE game = LoadLibraryExA(argv[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
     if (!game) { printf("FAIL: cannot map game exe (%lu)\n", GetLastError()); return 1; }
     HMODULE proxy = LoadLibraryA(argv[2]);
     if (!proxy) { printf("FAIL: cannot load proxy (%lu)\n", GetLastError()); return 1; }
+    HMODULE mod = LoadLibraryA(argv[3]);
+    if (!mod) { printf("FAIL: cannot load mp_achievements.dll (%lu)\n", GetLastError()); return 1; }
 
     /* 1. forwarding */
     check_fn chk = (check_fn)GetProcAddress(proxy, "WinHttpCheckPlatform");
@@ -53,7 +55,7 @@ int main(int argc, char **argv)
            (unsigned long long)(gate - (uint8_t *)game), (unsigned long long)(entry - (uint8_t *)game));
 
     /* 2. patcher */
-    selftest_fn st = (selftest_fn)GetProcAddress(proxy, "mpach_selftest");
+    selftest_fn st = (selftest_fn)GetProcAddress(mod, "mpach_selftest");
     if (!st) { printf("FAIL: mpach_selftest not exported\n"); return 1; }
     int r = st(game, "selftest_mpach.log");
     printf("info: mpach_selftest returned %d (1=gate, 2=hook, 4=session lock)\n", r);
@@ -66,9 +68,9 @@ int main(int argc, char **argv)
 
     if (entry && entry[0] == 0xFF && entry[1] == 0x25 && entry[14] == 0x90) {
         uint64_t hook; memcpy(&hook, entry + 6, 8);
-        printf("ok:   entry now jumps to %p (inside proxy: %s)\n", (void *)hook,
-               (hook >= (uint64_t)proxy && hook < (uint64_t)proxy + 0x100000) ? "yes" : "NO");
-        if (!(hook >= (uint64_t)proxy && hook < (uint64_t)proxy + 0x100000)) fails++;
+        printf("ok:   entry now jumps to %p (inside the mod DLL: %s)\n", (void *)hook,
+               (hook >= (uint64_t)mod && hook < (uint64_t)mod + 0x100000) ? "yes" : "NO");
+        if (!(hook >= (uint64_t)mod && hook < (uint64_t)mod + 0x100000)) fails++;
         /* find the trampoline by scanning the hook function for the stored pointer is overkill;
          * instead check the original bytes were preserved somewhere executable: look through
          * committed RWX pages for entry_orig followed by jmp [rip] -> entry+15. */
