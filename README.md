@@ -10,7 +10,7 @@ Three separate mods for the Remaster's co-op, each with its own download:
 
 Use any one of them, or any combination. They share one small [mod loader](#mod-loader).
 
-> **Status: 0.0.3, lightly tested.** Tested in two copies of the game on one PC (Steam, Proton,
+> **Status: 0.0.4, lightly tested.** Tested in two copies of the game on one PC (Steam, Proton,
 > March 2026 build), never between two real machines. What has been seen working is listed under
 > each mod. Expect bugs.
 
@@ -50,8 +50,8 @@ a co-op session needs the same mods.
 4. **Restart the game** after switching a mod on or off.
 
 **A mod that isn't enabled in the Mods menu does nothing at all**, even with its files in the
-folder. The DLLs read the Mods menu's list from `cam_user.cfg` in your save folder when the game
-starts, which is why the restart is needed.
+folder. The game and the DLLs read the Mods menu's list from `cam_mod.ini` in your save folder when
+the game starts, which is why the restart is needed. The mods work in any position in the list.
 
 From a source checkout on Linux, `./install.sh` builds and copies the loader and all three mods for
 the default Steam library (`./install.sh /path/to/game` for another location, `./install.sh
@@ -199,12 +199,12 @@ touches `SystemShock2Remastered.exe`, and it doesn't change any file on disk.
 
 - **The backfill command is untested.** The console's `set` reaching the script is confirmed from
   the game's code, not from a live session.
-- **The script has not been run yet.** It was checked by hand against Nightdive's scripts and the
-  engine's function tables. A mistake would show as a script error in `kexengine.log` right after
-  `mp_achievements.nut 0.0.3 loading`. If that line is missing, the mod isn't enabled: the game's
-  `stdout.txt` lists it under "All mods in folder" but not under "Mods to load".
+- **The script part is only lightly tested.** It loads and registers in a live co-op session
+  (`kexengine.log` shows `mp_achievements.nut 0.0.4 loading` and then `[MPAch] ready`). If those
+  lines are missing, the mod isn't enabled: the game's `stdout.txt` lists it under "All mods in
+  folder" but not under "Mods to load".
 - **Not enabled in the Mods menu:** the DLL does nothing at all, so achievements stay off in co-op as
-  in the stock game. It reads the Mods menu's list from `cam_user.cfg` when the game starts, so restart
+  in the stock game. It reads the Mods menu's list from `cam_mod.ini` when the game starts, so restart
   the game after switching the mod on or off.
 - **An extra mod may itself disable achievements.** The engine has a "packages were loaded" lockout.
   The five stock mods don't trip it, but that isn't confirmed for a sixth mod enabled through the

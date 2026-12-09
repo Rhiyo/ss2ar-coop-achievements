@@ -37,7 +37,7 @@
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.3"
+#define CD_VERSION "0.0.4"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))

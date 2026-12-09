@@ -32,7 +32,7 @@
 #define MOD_LOG_NAME "mpach.log"
 #include "common.h"
 
-#define MPACH_VERSION "0.0.3"
+#define MPACH_VERSION "0.0.4"
 
 /* ------------------------------------------------------------------------------------
  * the patches

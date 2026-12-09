@@ -3,7 +3,7 @@
 Adds a **Custom Difficulty** screen to the game's own menus, with a slider for each number the
 difficulty level controls.
 
-> **Status: 0.0.3, lightly tested.** The menus have been used in the game on Steam under Proton,
+> **Status: 0.0.4, lightly tested.** The menus have been used in the game on Steam under Proton,
 > and co-op was played in two copies of the game on one PC: the lobby setting, the presets, the
 > reconstruction tickbox, stay dead, spectating, R with split payment and dead players staying dead
 > after a load all worked. Not yet seen: everyone dying and the last save loading, changing deck
@@ -23,9 +23,9 @@ difficulty level controls.
    mods/custom_difficulty.kpf    -> the game's mods/ folder
    ```
 
-   Every 0.0.3 zip (Co-op Achievements, Custom Difficulty, Co-op Body Fix) contains the same
-   `winhttp.dll`, so let them overwrite each other. A `winhttp.dll` older than 0.0.3 has to be
-   replaced, and then Co-op Achievements needs its 0.0.3 files too.
+   Every zip from 0.0.3 on (Co-op Achievements, Custom Difficulty, Co-op Body Fix) contains the
+   same `winhttp.dll`, so let them overwrite each other. A `winhttp.dll` older than 0.0.3 has to be
+   replaced, and then Co-op Achievements needs its 0.0.3 or later files too.
 2. **Linux / Steam Deck only:** set the Steam launch option
 
    ```

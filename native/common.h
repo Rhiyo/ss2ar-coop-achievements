@@ -157,8 +157,9 @@ __attribute__((unused)) static int host_is_ss2r(void)
 }
 
 /* True when the script mod `name` (mods\<name>.kpf) is switched on in the game's Mods menu. The
- * menu's Apply writes the list to the player's cam_user.cfg, as
+ * game loads the mods listed in the player's cam_mod.ini (the Mods menu's Apply writes it), as
  *     mod_path kpf:/mods/sshock2ee+kpf:/mods/400+...
+ * (cam_user.cfg also has a mod_path line, but the game ignores it at startup and overwrites it.)
  * in Saved Games\Nightdive Studios\System Shock 2 Remastered. A native mod checks this when the
  * game starts and does nothing at all when its mod is off. Missing or unreadable file: off. */
 __attribute__((unused)) static int mod_enabled(const char *name)
@@ -179,16 +180,16 @@ __attribute__((unused)) static int mod_enabled(const char *name)
         if (!n || n >= MAX_PATH) { mlog("Mods menu: cannot find the Saved Games folder - %s is off", name); return 0; }
         wcscat(path, L"\\Saved Games");
     }
-    wcscat(path, L"\\Nightdive Studios\\System Shock 2 Remastered\\cam_user.cfg");
+    wcscat(path, L"\\Nightdive Studios\\System Shock 2 Remastered\\cam_mod.ini");
 
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) { mlog("Mods menu: no cam_user.cfg yet - %s is off", name); return 0; }
+    if (f == INVALID_HANDLE_VALUE) { mlog("Mods menu: no cam_mod.ini yet - %s is off", name); return 0; }
     static char buf[16384];
     DWORD got = 0;
     BOOL ok = ReadFile(f, buf, sizeof buf - 1, &got, NULL);
     CloseHandle(f);
-    if (!ok) { mlog("Mods menu: cam_user.cfg unreadable - %s is off", name); return 0; }
+    if (!ok) { mlog("Mods menu: cam_mod.ini unreadable - %s is off", name); return 0; }
     buf[got] = 0;
 
     /* find the line "mod_path <list>" */
@@ -199,7 +200,7 @@ __attribute__((unused)) static int mod_enabled(const char *name)
         line = strchr(line, '\n');
         if (line) line++;
     }
-    if (!list) { mlog("Mods menu: no mod list in cam_user.cfg - %s is off", name); return 0; }
+    if (!list) { mlog("Mods menu: no mod list in cam_mod.ini - %s is off", name); return 0; }
     while (*list == ' ' || *list == '\t' || *list == '"') list++;
 
     /* entries are separated by '+'; compare each one's last path part with the name */
