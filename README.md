@@ -2,11 +2,11 @@
 
 Three separate mods for the Remaster's co-op, each with its own download:
 
-| Mod | What it does |
-|---|---|
-| [**Co-op Achievements**](#co-op-achievements) | The Remaster never unlocks achievements during a multiplayer game. This mod makes them work in co-op and decides which players get each one. |
-| [**Custom Difficulty**](#custom-difficulty) | A Custom Difficulty screen in the game's own menus, with a slider for every number the difficulty controls. In co-op the host sets it in the lobby, and it adds **Stay dead until revived**: dead players spectate their team until a teammate gets them rebuilt. |
-| [**Co-op Body Fix**](#co-op-body-fix) | Fixes a co-op bug: after loading a save, the bodies of enemies that were already dead are missing for every player except the host, so nothing on them can be looted. |
+| Mod | What it does | Nexus Mods |
+|---|---|---|
+| [**Co-op Achievements**](#co-op-achievements) | The Remaster never unlocks achievements during a multiplayer game. This mod makes them work in co-op and decides which players get each one. | [mods/26](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/26) |
+| [**Custom Difficulty**](#custom-difficulty) | A Custom Difficulty screen in the game's own menus, with a slider for every number the difficulty controls. In co-op the host sets it in the lobby, and it adds **Stay dead until revived**: dead players spectate their team until a teammate gets them rebuilt. | [mods/27](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/27) |
+| [**Co-op Body Fix**](#co-op-body-fix) | Fixes a co-op bug: after loading a save, the bodies of enemies that were already dead are missing for every player except the host, so nothing on them can be looted. | [mods/28](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/28) |
 
 Use any one of them, or any combination. They share one small [mod loader](#mod-loader).
 
@@ -16,9 +16,11 @@ Use any one of them, or any combination. They share one small [mod loader](#mod-
 
 ## Install
 
-Download the zips from the [Releases](../../releases) page (Co-op Achievements is also on
-[Nexus Mods](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/26)). Every player in
-a co-op session needs the same mods.
+Download the zips from the [Releases](../../releases) page, or from Nexus Mods:
+[Co-op Achievements](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/26),
+[Custom Difficulty](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/27) and
+[Co-op Body Fix](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/28).
+Every player in a co-op session needs the same mods.
 
 1. Extract each zip into the game folder (the one with `SystemShock2Remastered.exe`). The zips
    mirror the game's layout:

@@ -15,7 +15,9 @@ difficulty level controls.
 
 ## Install
 
-1. Extract the release zip into the game folder (the one with `SystemShock2Remastered.exe`):
+1. Download the zip from the [Releases](../../releases) page or from
+   [Nexus Mods](https://www.nexusmods.com/systemshock225thanniversaryremaster/mods/27), and extract
+   it into the game folder (the one with `SystemShock2Remastered.exe`):
 
    ```
    winhttp.dll                   -> next to SystemShock2Remastered.exe (the mod loader)
