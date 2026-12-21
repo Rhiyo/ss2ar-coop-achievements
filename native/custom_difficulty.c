@@ -31,13 +31,14 @@
  * variables when the game starts; the engine sends quest variable changes to every player,
  * so each machine's copy of this mod finds them and uses them. "Difficulty" stays 5.
  *
- * Every address below is for the Steam build of March 2026 and is checked against the
- * expected bytes before anything is patched. If one check fails the mod does nothing.
+ * The addresses are in cd_builds.h, one table for each game build the mod knows (Steam and
+ * Epic Games, March 2026). At start-up the table whose expected bytes all match the running
+ * exe is chosen. If none matches the mod does nothing.
  */
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.4"
+#define CD_VERSION "0.0.5-dev"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))
@@ -45,63 +46,29 @@ static uint8_t *g_exe;
 /* ------------------------------------------------------------------------------------
  * addresses (RVAs) and the bytes expected there
  * ---------------------------------------------------------------------------------- */
-#define RVA_BINDFUNC        0x7ce060  /* bool BindFunc(ctor, const String &name, get, set) */
-#define RVA_VARIANT_CLEAR   0x793c10  /* void Variant::Clear() */
-#define RVA_VARIANT_FLOAT   0x574550  /* bool Variant::GetInto(float &) */
-#define RVA_GET_DIFFICULTY  0x574ed0  /* int GetDifficulty() */
-#define RVA_SET_DIFFICULTY  0x574f70  /* void SetDifficulty(int) */
-#define RVA_UI_MANAGER      0xdf7e88
-#define RVA_GET_MODEL       0x5a3dc0  /* (unused, handle *out, string_view *name) */
-#define RVA_DIRTY_ALL       0x783220  /* (handle *) */
-#define RVA_OPERATOR_NEW    0x9efde8
-#define RVA_APP_AGGREGATE   0x14ac020 /* pointer to the Dark application aggregate */
-#define RVA_IID_QUESTDATA   0xb4ba70
-#define RVA_PENDING_DIFF    0xdf7fb0  /* int: difficulty chosen in the menu */
-#define RVA_DIFF_TABLE      0x1317030 /* sDiffParams, 168 bytes */
-#define RVA_FILEIF_OPEN     0x5ad900  /* kexShock2RmlFileInterface::Open */
-#define RVA_NETWORKING_SRV  0x14dd0a8 /* pointer to the Networking script service */
-#define NETSRV_AM_HOST      (0xb8 / 8) /* its vtable slot: BOOL AmHost() */
+#include "cd_builds.h"
 
-typedef struct { uint32_t rva; const char *hex; const char *what; } check_t;
+static const build_t *g_b = &BUILDS[0]; /* the build of the running exe, once verified */
 
-static const check_t CHECKS[] = {
-    {RVA_BINDFUNC, "48895c24104c894c24204c8944241855", "BindFunc entry"},
-    {0x57bfe7, "e8247c2100", "call Variant::Clear"},
-    {0x57bf34, "e81786ffff", "call Variant::GetInto<float>"},
-    {0x57c08d, "e83e8effff", "call GetDifficulty"},
-    {0x57c051, "e91a8fffff", "jmp SetDifficulty"},
-    {0x574ee3, "488b0d3671f300", "GetDifficulty: application aggregate"},
-    {0x574ef7, "488d15726b5d00", "GetDifficulty: IID_IQuestData"},
-    {0x574f81, "891d29308800", "SetDifficulty: pending difficulty"},
-    {0x577882, "488b05ff058800488d0df8058800ff5070488d050e3a6200488944242048c7442428"
-               "0e0000004c8d442420488d542430e809c5020090488d4c2430e8", "model refresh sequence"},
-    {0x5778bd, "e85eb92000", "call DirtyAllVariables"},
-    {0x5ada04, "b920000000e8da234400", "call operator new"},
-    {RVA_FILEIF_OPEN, "48895c240848896c2418488974242057", "file interface Open"},
-    {0x2df114, "488b0d8ddf1f01", "AmHost: Networking service"},
-    {0x2df11e, "ff90b8000000", "AmHost: vtable call"},
-    /* readers of the difficulty table: displacement bytes */
-    {0x09b3b5, "30703101", "table read: upgrade cost (1)"},
-    {0x09b486, "30703101", "table read: upgrade cost (2)"},
-    {0x09b556, "30703101", "table read: upgrade cost (3)"},
-    {0x09b5ec, "30703101", "table read: upgrade cost (4)"},
-    {0x09d556, "48703101", "table read: base hit points"},
-    {0x09d56d, "60703101", "table read: hit points per END"},
-    {0x09d6d5, "78703101", "table read: base psi points"},
-    {0x09d6e6, "90703101", "table read: psi points per PSI"},
-    {0x077852, "488d0d4ff82901", "table read: loot"},
-    {0x4ea637, "488d0582cae200", "table read: replicator cost"},
-};
-
-/* Readers that address the table as [image base + index*4 + disp32]. */
-static const struct { uint32_t disp_rva; int col; } IMGREL_SITES[] = {
-    {0x09b3b5, 0}, {0x09b486, 0}, {0x09b556, 0}, {0x09b5ec, 0},
-    {0x09d556, 1}, {0x09d56d, 2}, {0x09d6d5, 3}, {0x09d6e6, 4},
-};
-/* Readers that take the column address with lea reg, [rip + disp32]. */
-static const struct { uint32_t disp_rva; int col; } RIPREL_SITES[] = {
-    {0x077855, 5}, {0x4ea63a, 6},
-};
+#define RVA_BINDFUNC        (g_b->bindfunc)
+#define RVA_VARIANT_CLEAR   (g_b->variant_clear)
+#define RVA_VARIANT_FLOAT   (g_b->variant_float)
+#define RVA_GET_DIFFICULTY  (g_b->get_difficulty)
+#define RVA_SET_DIFFICULTY  (g_b->set_difficulty)
+#define RVA_UI_MANAGER      (g_b->ui_manager)
+#define RVA_GET_MODEL       (g_b->get_model)
+#define RVA_DIRTY_ALL       (g_b->dirty_all)
+#define RVA_OPERATOR_NEW    (g_b->operator_new)
+#define RVA_APP_AGGREGATE   (g_b->app_aggregate)
+#define RVA_IID_QUESTDATA   (g_b->iid_questdata)
+#define RVA_PENDING_DIFF    (g_b->pending_diff)
+#define RVA_DIFF_TABLE      (g_b->diff_table)
+#define RVA_FILEIF_OPEN     (g_b->fileif_open)
+#define RVA_NETWORKING_SRV  (g_b->networking_srv)
+#define RVA_MP_SESSION      (g_b->mp_session)
+#define RVA_USER_PREFIX     (g_b->user_prefix)
+#define RVA_DO_LOAD         (g_b->do_load)
+#define NETSRV_AM_HOST      (0xb8 / 8) /* the Networking service's vtable slot: BOOL AmHost() */
 
 static int hexval(char c)
 {
@@ -119,15 +86,28 @@ static int check_bytes(const uint8_t *image, const check_t *c)
     return 1;
 }
 
+/* Finds the build whose checks all pass on this image and makes it the current one (g_b).
+ * When none does, logs what failed for the closest build. */
 static int verify_image(const uint8_t *image)
 {
-    int bad = 0;
-    for (size_t i = 0; i < sizeof CHECKS / sizeof CHECKS[0]; i++)
-        if (!check_bytes(image, &CHECKS[i])) {
-            mlog("check failed at exe+0x%x: %s", CHECKS[i].rva, CHECKS[i].what);
-            bad++;
+    int best = -1, best_bad = NCHECK + 1;
+    for (int b = 0; b < NBUILD; b++) {
+        int bad = 0;
+        for (int i = 0; i < NCHECK; i++)
+            if (!check_bytes(image, &BUILDS[b].checks[i])) bad++;
+        if (bad == 0) {
+            g_b = &BUILDS[b];
+            mlog("game build: %s", g_b->name);
+            return 1;
         }
-    return bad == 0;
+        if (bad < best_bad) { best_bad = bad; best = b; }
+    }
+    mlog("game build not recognised; closest is %s with %d of %d checks failing:",
+         BUILDS[best].name, best_bad, NCHECK);
+    for (int i = 0; i < NCHECK; i++)
+        if (!check_bytes(image, &BUILDS[best].checks[i]))
+            mlog("check failed at exe+0x%x: %s", BUILDS[best].checks[i].rva, BUILDS[best].checks[i].what);
+    return 0;
 }
 
 /* ------------------------------------------------------------------------------------
@@ -963,8 +943,6 @@ static int input_state(void)
  * shk_load_game command takes: -1 the autosave, -2 the quicksave, 0.. a numbered save. Returned
  * plus 100 so that 0 can mean "none found". The game names these files
  * <saves>\<prefix>mpses<session>-auto.sav, -quick.sav and -<n>.sav. */
-#define RVA_MP_SESSION 0x14de350
-#define RVA_USER_PREFIX 0xe8a508
 static int last_save_slot(void)
 {
     char dir[MAX_PATH], pat[MAX_PATH + 64], prefix[64] = "";
@@ -1008,7 +986,6 @@ static int last_save_slot(void)
 /* Load a save the way the in-game Load menu does (its DoLoad(int slot)): in co-op that sends the
  * save to every player and loads it for all of them. The game's shk_load_game console command is
  * the single-player load and leaves the other players behind. */
-#define RVA_DO_LOAD 0x585140
 static int mp_load(int slot)
 {
     static const uint8_t expect[] = {0x48, 0x89, 0x5c, 0x24, 0x18, 0x89, 0x4c, 0x24, 0x08, 0x57,
@@ -1151,14 +1128,14 @@ static void install_redirect(void)
     install_death_hooks();
     fill_shadow_stock();
     int ok = 1;
-    for (size_t i = 0; i < sizeof IMGREL_SITES / sizeof IMGREL_SITES[0]; i++) {
-        int32_t disp = (int32_t)((uint8_t *)&g_shadow->col[IMGREL_SITES[i].col][0] - g_exe);
-        ok &= write_code(RVA(IMGREL_SITES[i].disp_rva), &disp, 4);
+    for (int i = 0; i < NIMGREL; i++) {
+        int32_t disp = (int32_t)((uint8_t *)&g_shadow->col[g_b->imgrel[i].col][0] - g_exe);
+        ok &= write_code(RVA(g_b->imgrel[i].disp_rva), &disp, 4);
     }
-    for (size_t i = 0; i < sizeof RIPREL_SITES / sizeof RIPREL_SITES[0]; i++) {
-        uint8_t *next = RVA(RIPREL_SITES[i].disp_rva) + 4;
-        int32_t disp = (int32_t)((uint8_t *)&g_shadow->col[RIPREL_SITES[i].col][0] - next);
-        ok &= write_code(RVA(RIPREL_SITES[i].disp_rva), &disp, 4);
+    for (int i = 0; i < NRIPREL; i++) {
+        uint8_t *next = RVA(g_b->riprel[i].disp_rva) + 4;
+        int32_t disp = (int32_t)((uint8_t *)&g_shadow->col[g_b->riprel[i].col][0] - next);
+        ok &= write_code(RVA(g_b->riprel[i].disp_rva), &disp, 4);
     }
     g_redirected = 1;
     mlog(ok ? "difficulty table readers redirected (10 sites)" : "WARNING: some table readers were not redirected");
@@ -1909,7 +1886,7 @@ static void start(void)
     g_exe = (uint8_t *)GetModuleHandleA(NULL);
     mlog("custom difficulty %s", CD_VERSION);
     if (!verify_image(g_exe)) {
-        mlog("this is not the game build the mod was made for - nothing changed");
+        mlog("this is not a game build the mod was made for - nothing changed");
         return;
     }
     g_real = (diff_table_t *)RVA(RVA_DIFF_TABLE);

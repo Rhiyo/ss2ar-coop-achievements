@@ -218,7 +218,8 @@ touches `SystemShock2Remastered.exe`, and it doesn't change any file on disk.
 - **Career achievements** depend on each player's Service being recorded on their own machine. If it
   isn't, the log says `no Service set` and nothing unlocks.
 - **Game updates** can break the byte patterns. The DLL then does nothing until it's updated.
-- Only the Steam build has been looked at.
+- Only the Steam build has been played. The Epic Games exe was checked offline: both patches
+  apply to it, but unlocking through Epic's achievement system has not been tried.
 
 ### Testing in co-op
 
@@ -325,6 +326,7 @@ native/common.h              logging, pattern scanning and hooking shared by the
 native/mp_achievements.c     co-op achievements: patcher and unlock logger
 mod/                         contents of mp_achievements.kpf
 native/custom_difficulty.c   custom difficulty (see CUSTOM_DIFFICULTY.md)
+native/cd_builds.h           its address tables for the Steam and Epic builds (written by tools/gen_builds.py)
 custom_difficulty/           its menu page (built into the DLL) and mod/ = custom_difficulty.kpf
 body_fix/mod/                contents of coop_body_fix.kpf
 tools/selftest.c             offline test of the loader and the co-op patcher

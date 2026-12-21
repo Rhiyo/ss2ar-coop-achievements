@@ -20,7 +20,7 @@
 //
 //============================================================================================================
 
-print("[BodyFix] coop_body_fix.nut 0.0.4 loading");
+print("[BodyFix] coop_body_fix.nut 0.0.5-dev loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the

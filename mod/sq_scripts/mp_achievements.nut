@@ -24,7 +24,7 @@
 //
 //============================================================================================================
 
-print("[MPAch] mp_achievements.nut 0.0.4 loading");
+print("[MPAch] mp_achievements.nut 0.0.5-dev loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the
@@ -72,7 +72,7 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 ::NDLate.Wait("MPAch", function() {
 
 	::MPAch <- {
-		VERSION = "0.0.4",
+		VERSION = "0.0.5-dev",
 
 		// Relayed to everyone in the session when any machine unlocks them.
 		SHARED = {

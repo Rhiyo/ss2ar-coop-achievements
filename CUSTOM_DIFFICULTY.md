@@ -10,8 +10,9 @@ difficulty level controls.
 > with a dead player, and play between two real machines. Expect bugs. To back out, disable it in
 > the Mods menu.
 >
-> Built for the **Steam build of March 2026**. On any other build the mod detects the difference,
-> changes nothing and says so in `custom_difficulty.log`.
+> Built for the **Steam and Epic Games builds of March 2026**; the log says which one it found. The
+> Epic build has only been checked offline against its exe, never played. On any other build the
+> mod detects the difference, changes nothing and says so in `custom_difficulty.log`.
 
 ## Install
 
