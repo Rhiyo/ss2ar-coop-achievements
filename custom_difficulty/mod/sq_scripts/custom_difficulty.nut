@@ -32,7 +32,7 @@
 //
 //============================================================================================================
 
-print("[CDiff] custom_difficulty.nut 0.0.5-dev loading");
+print("[CDiff] custom_difficulty.nut 0.0.5-dev3 loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the

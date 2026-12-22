@@ -34,9 +34,12 @@ difficulty level controls.
    ```
    WINEDLLOVERRIDES="winhttp=n,b" %command%
    ```
-3. Start the game, go to **New Game > Mods**, enable **Custom Difficulty** and press **Apply**.
-   Until it is enabled there, the mod does nothing at all: no menu changes, no difficulty changes.
-   If you switch it on or off, restart the game so the change reaches everything.
+3. Start the game, go to **New Game > Mods**, select **Custom Difficulty** under "Available Mods",
+   press **Add**, then press **Apply**. The game reloads on the spot with the mod on.
+   Until it is in the "Installed Mods" list, the mod does nothing at all: no menu changes, no
+   difficulty changes.
+4. You only do this once. The game by itself forgets the Mods menu's list when it closes; the mod
+   loader (`winhttp.dll`) restores the list you last applied at every launch.
 
 To turn it off, disable it in the Mods menu. To uninstall, delete `mods/custom_difficulty.dll`,
 `mods/custom_difficulty.kpf` (and `mods/custom_difficulty.cfg`). Saves made

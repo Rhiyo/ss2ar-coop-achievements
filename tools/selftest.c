@@ -58,7 +58,9 @@ int main(int argc, char **argv)
     selftest_fn st = (selftest_fn)GetProcAddress(mod, "mpach_selftest");
     if (!st) { printf("FAIL: mpach_selftest not exported\n"); return 1; }
     int r = st(game, "selftest_mpach.log");
-    printf("info: mpach_selftest returned %d (1=gate, 2=hook, 4=session lock)\n", r);
+    printf("info: mpach_selftest returned %d (1=gate, 2=hook, 4=session lock, 8=mod list getter)\n", r);
+    if (r & 8) printf("ok:   the game's mod list getter was found\n");
+    else { printf("FAIL: mod list getter not found\n"); fails++; }
 
     if (entry && entry[38] == 0xEB && entry[39] == 0x04) printf("ok:   session-lock byte is now EB (jmp)\n");
     else { printf("FAIL: session lock not patched\n"); fails++; }

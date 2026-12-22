@@ -28,7 +28,8 @@ Installed. Two things left to do by hand:
   1. Steam > System Shock 2: 25th Anniversary Remaster > Properties > Launch Options:
          WINEDLLOVERRIDES="winhttp=n,b" %command%
      (Linux/Steam Deck only - Proton otherwise uses its own winhttp and ignores the loader.)
-  2. In game, New Game > Mods: enable each mod you want ("Co-op Achievements", "Custom Difficulty",
-     "Co-op Body Fix") and press Apply. A mod that is not enabled there does nothing at all.
+  2. In game, New Game > Mods: select each mod you want ("Co-op Achievements", "Custom Difficulty",
+     "Co-op Body Fix"), press Add, then press Apply. The loader restores that list at every
+     launch (the game alone forgets it). A mod that is not in the installed list does nothing at all.
      Every player in a co-op session needs the same ones.
 MSG

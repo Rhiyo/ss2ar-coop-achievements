@@ -38,7 +38,7 @@
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.5-dev"
+#define CD_VERSION "0.0.5-dev3"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))
@@ -521,6 +521,25 @@ static void sync_from_save(void *q, int diff)
 
 static int g_in_sync;
 
+/* True while Custom Difficulty is in the game's live mod list (see common.h). The hooks are
+ * installed at start-up but pass everything straight through while this is false. When the
+ * mod is taken out of the list the game's own difficulty values are put back. */
+static int g_was_live;
+static int cd_live(void)
+{
+    int on = mod_live("custom_difficulty");
+    if (!on && g_was_live) {
+        fill_shadow_stock();
+        g_holding = 0;
+        g_rehold = 0;
+        g_death_mode = 0;
+        g_rez_free = -1;
+        g_sync_state = -2;
+    }
+    g_was_live = on;
+    return on;
+}
+
 static int script_call(const char *what);
 static void *quest_iface(void);
 
@@ -531,6 +550,7 @@ static int is_script_call(const char *name)
 
 static int hook_q_exists(void *self, const char *name)
 {
+    if (!cd_live()) return g_q_exists(self, name);
     if (is_script_call(name)) return 1;
     return g_q_exists(self, name);
 }
@@ -539,6 +559,12 @@ static int hook_q_get(void *self, const char *name)
 {
     /* Quest.Get("CDX_...") from the script part is a local call into this DLL. Nothing is
      * stored and nothing goes over the network. */
+    if (!cd_live()) {
+        int v = g_q_get(self, name);
+        /* keep the redirected table equal to the game's own (a mod's gamesys may change it) */
+        if (name && (name[0] | 0x20) == 'd' && ieq(name, "Difficulty")) fill_shadow_stock();
+        return v;
+    }
     if (is_script_call(name)) return script_call(name + 4);
     int v = g_q_get(self, name);
     if (name && (name[0] | 0x20) == 'd' && !g_in_sync && ieq(name, "Difficulty")) {
@@ -604,6 +630,7 @@ static void co_op_difficulty_set(void *q, const char *how)
 static int hook_q_set(void *self, const char *name, int value)
 {
     int r = g_q_set(self, name, value);
+    if (!cd_live()) return r;
     if (name && value == 5 && (name[0] | 0x20) == 'd' && ieq(name, "Difficulty")) {
         co_op_difficulty_set(self, "set");
         g_sync_state = -2;
@@ -614,7 +641,7 @@ static int hook_q_set(void *self, const char *name, int value)
 /* A new game creates "Difficulty". Stamp the settings chosen in the menu into the campaign. */
 static int hook_q_create(void *self, const char *name, int value, int type)
 {
-    if (!name || !ieq(name, "Difficulty") || value < 1 || value > 5)
+    if (!name || !ieq(name, "Difficulty") || value < 1 || value > 5 || !cd_live())
         return g_q_create(self, name, value, type);
 
     if (value == 5) {
@@ -722,7 +749,7 @@ static int game_get_difficulty(void);
 
 static int staydead_active(void)
 {
-    return g_death_mode && game_get_difficulty() == 5;
+    return cd_live() && g_death_mode && game_get_difficulty() == 5;
 }
 
 static int script_alive(void)
@@ -734,6 +761,7 @@ static int script_alive(void)
 static int rez_is_free(void *player_script)
 {
     int diff = game_get_difficulty(); /* reads "Difficulty", which also refreshes g_rez_free */
+    if (!cd_live()) return diff == 1 || diff == 5; /* the game's own rule */
     int free_ = g_rez_free >= 0 ? g_rez_free : (diff == 1 || diff == 5);
     g_rez_ok = 0;
     if (g_death_mode && diff == 5) {
@@ -1515,7 +1543,8 @@ static unsigned char hook_bind(void *ctor, const msstring_t *name, msfunc_t *get
     int is_difficulty = name && name->size == 10 && memcmp(ms_data(name), "difficulty", 10) == 0;
     unsigned char r = g_orig_bind(ctor, name, get, set);
     if (is_difficulty) {
-        ensure_quest_hooks();
+        /* Always added: the model is built before the player can switch the mod on. */
+        if (cd_live()) ensure_quest_hooks();
         bind_our_variables(ctor);
     }
     return r;
@@ -1720,6 +1749,7 @@ static fi_tell_fn g_fi_tell, g_fi_length;
 
 static uintptr_t hook_fi_open(void *self, const msstring_t *path)
 {
+    if (!cd_live()) return g_fi_open(self, path);
     ensure_quest_hooks();
     const char *p = ms_data(path);
     size_t n = path->size;
@@ -1901,7 +1931,8 @@ static void start(void)
     g_orig_bind = (bindfunc_fn)hook_entry(RVA(RVA_BINDFUNC), (void *)hook_bind, 15);
     if (!g_orig_bind) { mlog("could not hook the menu variable binder - nothing changed"); return; }
     if (!install_file_hooks()) { mlog("menus not changed"); return; }
-    mlog("ready: the difficulty table is redirected once the game has started up");
+    if (!mod_live_init()) return;
+    mlog("ready: starts working once Custom Difficulty is in the Mods menu's installed list");
 }
 
 /* ------------------------------------------------------------------------------------
@@ -1947,8 +1978,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         InitializeCriticalSection(&g_log_cs);
         init_log_path();
-        /* Nothing is hooked or changed unless "Custom Difficulty" is on in the Mods menu. */
-        if (host_is_ss2r() && mod_enabled("custom_difficulty")) start();
+        /* The hooks pass everything through unless "Custom Difficulty" is in the Mods menu's list. */
+        if (host_is_ss2r()) start();
     }
     return TRUE;
 }

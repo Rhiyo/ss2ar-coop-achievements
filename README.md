@@ -46,14 +46,18 @@ Every player in a co-op session needs the same mods.
    Without it, Proton uses its own winhttp and the mods' DLLs never load. (Co-op Body Fix has no DLL
    and works without it.)
 3. Start the game and open the Mods menu. It isn't on the main menu: go to **New Game** first and
-   you'll find **Mods** there. Enable the mods you want, then press **Apply**. If you leave
-   without pressing Apply, nothing changes. Keep Nightdive's own "System Shock 2: 25th Anniversary
-   Remaster" mod enabled: all three use its script library.
-4. **Restart the game** after switching a mod on or off.
+   you'll find **Mods** there. Select each mod you want under "Available Mods" and press **Add**
+   so it moves up to "Installed Mods", then press **Apply**. The game reloads on the spot and the
+   mods are on; no restart is needed. Keep Nightdive's own "System Shock 2: 25th Anniversary
+   Remaster" mod in the list: all three use its script library.
+4. You only do step 3 once. By itself the game forgets the Mods menu's list when it closes (each
+   launch starts with only Nightdive's own mods). The mod loader (`winhttp.dll`) makes it stick:
+   at every launch it restores the list you last applied, for our mods and any others. If the
+   loader isn't running (Linux without the launch option from step 2), repeat step 3 each launch.
 
-**A mod that isn't enabled in the Mods menu does nothing at all**, even with its files in the
-folder. The game and the DLLs read the Mods menu's list from `cam_mod.ini` in your save folder when
-the game starts, which is why the restart is needed. The mods work in any position in the list.
+**A mod that isn't in the "Installed Mods" list does nothing at all**, even with its files in the
+folder. The DLLs ask the game for its current mod list whenever they are about to do something, so
+they switch on and off together with the Mods menu. The mods work in any position in the list.
 
 From a source checkout on Linux, `./install.sh` builds and copies the loader and all three mods for
 the default Steam library (`./install.sh /path/to/game` for another location, `./install.sh
@@ -206,8 +210,7 @@ touches `SystemShock2Remastered.exe`, and it doesn't change any file on disk.
   lines are missing, the mod isn't enabled: the game's `stdout.txt` lists it under "All mods in
   folder" but not under "Mods to load".
 - **Not enabled in the Mods menu:** the DLL does nothing at all, so achievements stay off in co-op as
-  in the stock game. It reads the Mods menu's list from `cam_mod.ini` when the game starts, so restart
-  the game after switching the mod on or off.
+  in the stock game. It follows the game's live mod list, so it switches on when you press Apply.
 - **An extra mod may itself disable achievements.** The engine has a "packages were loaded" lockout.
   The five stock mods don't trip it, but that isn't confirmed for a sixth mod enabled through the
   Mods menu, which includes this mod's own script part, Custom Difficulty and Co-op Body Fix. If it

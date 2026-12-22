@@ -22,17 +22,18 @@
  *     32 C0                  xor  al, al           ; -> return false
  *
  * This DLL is loaded by the mod loader (winhttp.dll, see loader.c) from the game's mods
- * folder, and at load time:
- *   1. turns both `je` into `jmp`, so the helper unlocks in multiplayer too;
- *   2. hooks the helper's entry to log every unlock attempt (id, result, caller) to
- *      mpach.log next to the exe.
+ * folder. At load time it hooks the helper's entry. On every unlock attempt the hook
+ *   1. asks the game whether mp_achievements is in its live mod list (see common.h) and
+ *      turns both `je` into `jmp` while it is, or back into `je` while it is not;
+ *   2. while the mod is on, logs the attempt (id, result, caller) to mpach.log next to
+ *      the exe.
  * Both sites are found by byte pattern, not fixed addresses, so small game updates
  * that move code around keep working. If a pattern is missing nothing is patched.
  */
 #define MOD_LOG_NAME "mpach.log"
 #include "common.h"
 
-#define MPACH_VERSION "0.0.5-dev"
+#define MPACH_VERSION "0.0.5-dev3"
 
 /* ------------------------------------------------------------------------------------
  * the patches
@@ -97,11 +98,15 @@ static int first_time(const char *id, int ok)
     return 1;
 }
 
+static void sync_locks(void);
+static int g_open = -1; /* 1: both locks are `jmp` (co-op unlocks allowed), 0: stock, -1: not set yet */
+
 static unsigned char hook_unlock(const char *id)
 {
     void *ret = __builtin_return_address(0);
+    sync_locks();
     unsigned char ok = g_orig_unlock(id);
-    if (!first_time(id, ok)) return ok;
+    if (!g_open || !first_time(id, ok)) return ok;
     uintptr_t off;
     char mod[MAX_PATH];
     module_of(ret, mod, sizeof mod, &off);
@@ -136,7 +141,27 @@ static int install_entry_hook(uint8_t *entry)
     return write_code(entry, patch, sizeof patch);
 }
 
-static void apply_patches(void)
+static uint8_t *g_gate_je;  /* the two `je` that keep achievements out of network games */
+static uint8_t *g_flag_je;
+
+/* Opens the two locks while the mod is in the game's mod list and puts the stock bytes back
+ * when it is not. Called at the start of every unlock attempt. */
+static void sync_locks(void)
+{
+    int want = mod_live("mp_achievements");
+    if (want == g_open) return;
+    uint8_t op = want ? 0xEB : 0x74;
+    int ok = 1;
+    if (g_gate_je) ok &= write_code(g_gate_je, &op, 1);
+    if (g_flag_je) ok &= write_code(g_flag_je, &op, 1);
+    g_open = want;
+    if (!ok) mlog("WARNING: could not change the achievement locks");
+    else if (want && g_gate_je && g_flag_je) mlog("achievements allowed in co-op (both locks opened)");
+    else if (want) mlog("only one of the two locks could be opened - co-op unlocks will still be refused");
+    else mlog("achievement locks are the game's own again");
+}
+
+static void setup(void)
 {
     HMODULE exe = GetModuleHandleA(NULL);
     char exe_name[MAX_PATH] = "?";
@@ -144,48 +169,36 @@ static void apply_patches(void)
     mlog("mpach %s loaded into %s", MPACH_VERSION, exe_name);
 
     span_t text = text_section(exe);
-    if (!text.base) { mlog("no .text section found - not patching"); return; }
+    if (!text.base) { mlog("no .text section found - nothing changed"); return; }
 
     uint8_t *gate = find_unique(text, "multiplayer gate", PAT_GATE);
     uint8_t *entry = find_unique(text, "unlock helper entry", PAT_ENTRY);
-    if (!gate) return; /* wrong exe or game update changed the code: leave it alone */
-
-    uint8_t jmp = 0xEB;
-    if (gate[GATE_JE_OFFSET] == 0x74 && write_code(gate + GATE_JE_OFFSET, &jmp, 1))
-        mlog("multiplayer gate patched at exe+0x%llx (je -> jmp): achievements allowed in co-op",
-             (unsigned long long)(gate + GATE_JE_OFFSET - (uint8_t *)exe));
-    else if (gate[GATE_JE_OFFSET] == 0xEB)
-        mlog("multiplayer gate already patched");
-    else
-        mlog("multiplayer gate: unexpected byte %02x - not patching", gate[GATE_JE_OFFSET]);
-
-    /* Second lock: the session flag check at the top of the helper. Without the entry
-     * pattern we cannot remove it, and unlocks would still be refused in co-op. */
-    if (entry) {
-        int32_t disp;
-        memcpy(&disp, entry + ENTRY_FLAG_DISP, 4);
-        g_session_flag = entry + ENTRY_FLAG_JE + disp;
-        if (entry[ENTRY_FLAG_JE] == 0x74 && write_code(entry + ENTRY_FLAG_JE, &jmp, 1))
-            mlog("session lock patched at exe+0x%llx (je -> jmp)",
-                 (unsigned long long)(entry + ENTRY_FLAG_JE - (uint8_t *)exe));
-        else
-            mlog("session lock: unexpected byte %02x - NOT patched, co-op unlocks will be refused",
-                 entry[ENTRY_FLAG_JE]);
-    } else {
-        mlog("session lock NOT patched (pattern missing): co-op unlocks will still be refused");
+    /* wrong exe or a game update changed the code: leave it alone */
+    if (!gate || !entry) { mlog("this game version is not known - nothing changed"); return; }
+    if (gate[GATE_JE_OFFSET] != 0x74 || entry[ENTRY_FLAG_JE] != 0x74) {
+        mlog("unexpected bytes at the locks (%02x, %02x) - nothing changed",
+             gate[GATE_JE_OFFSET], entry[ENTRY_FLAG_JE]);
+        return;
     }
+    if (!mod_live_init()) return;
+
+    int32_t disp;
+    memcpy(&disp, entry + ENTRY_FLAG_DISP, 4);
+    g_session_flag = entry + ENTRY_FLAG_JE + disp;
 
     uint8_t *mf = find_first(text, PAT_MODFLAG);
     if (mf) {
-        int32_t disp;
         memcpy(&disp, mf + 2, 4);
         g_mods_flag = mf + 7 + disp;
     }
 
-    if (entry && install_entry_hook(entry))
-        mlog("unlock logger hooked at exe+0x%llx", (unsigned long long)(entry - (uint8_t *)exe));
-    else
-        mlog("unlock logger not installed (achievements still work, just not logged)");
+    /* The hook is what opens and closes the locks, so without it the mod cannot work. */
+    if (!install_entry_hook(entry)) { mlog("could not hook the unlock helper - nothing changed"); return; }
+    g_gate_je = gate + GATE_JE_OFFSET;
+    g_flag_je = entry + ENTRY_FLAG_JE;
+    mlog("ready (locks at exe+0x%llx and exe+0x%llx): achievements unlock in co-op while "
+         "Co-op Achievements is in the Mods menu's installed list",
+         (unsigned long long)(g_gate_je - (uint8_t *)exe), (unsigned long long)(g_flag_je - (uint8_t *)exe));
 }
 
 /* For tests: run the patcher against an image other than the main exe. */
@@ -205,6 +218,7 @@ __declspec(dllexport) int mpach_selftest(HMODULE image, const char *log_path)
         if (write_code(entry + ENTRY_FLAG_JE, &jmp, 1) && entry[ENTRY_FLAG_JE] == 0xEB) r |= 4;
     }
     if (entry && install_entry_hook(entry) && entry[0] == 0xFF && entry[1] == 0x25) r |= 2;
+    if (find_unique(text, "config getter", PAT_CONFIG_GET)) r |= 8;
     mlog("selftest: gate=%p entry=%p result=%d", (void *)gate, (void *)entry, r);
     return r;
 }
@@ -216,9 +230,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         InitializeCriticalSection(&g_log_cs);
         init_log_path();
-        /* Nothing is patched unless "Co-op Achievements" is on in the Mods menu. */
-        if (host_is_ss2r() && mod_enabled("mp_achievements"))
-            apply_patches();
+        /* The locks are only opened while "Co-op Achievements" is in the Mods menu's list. */
+        if (host_is_ss2r()) setup();
     }
     return TRUE;
 }

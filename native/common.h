@@ -156,57 +156,29 @@ __attribute__((unused)) static int host_is_ss2r(void)
     return lstrcmpiA(base, "SystemShock2Remastered.exe") == 0;
 }
 
-/* True when the script mod `name` (mods\<name>.kpf) is switched on in the game's Mods menu. The
- * game loads the mods listed in the player's cam_mod.ini (the Mods menu's Apply writes it), as
- *     mod_path kpf:/mods/sshock2ee+kpf:/mods/400+...
- * (cam_user.cfg also has a mod_path line, but the game ignores it at startup and overwrites it.)
- * in Saved Games\Nightdive Studios\System Shock 2 Remastered. A native mod checks this when the
- * game starts and does nothing at all when its mod is off. Missing or unreadable file: off. */
-__attribute__((unused)) static int mod_enabled(const char *name)
+/* True while the script mod `name` (mods\<name>.kpf) is in the game's live mod list.
+ *
+ * The Mods menu works like this: Add moves a mod into the list, Apply stores the list in the
+ * game's config variable "mod_path" and reloads the game on the spot. Nothing is saved to disk:
+ * every launch starts again from the stock list in cam_mod.ini, so the player presses Add and
+ * Apply once per launch. A native mod therefore cannot decide at start-up whether it is on. It
+ * asks the game for "mod_path" whenever it is about to do something (at most four times a
+ * second) and does nothing while its mod is not listed.
+ *
+ * The game's getter is  bool config_get(const char *name, char *buf, int size, void *unused).
+ * It is found by its first bytes, which are the same in the Steam and Epic Games builds. */
+#define PAT_CONFIG_GET "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 50 48 85 C9 " \
+                       "49 63 E8 48 8B F2 48 8D 05 ?? ?? ?? ?? 48 0F 45 C1"
+typedef unsigned char (*config_get_fn)(const char *name, char *buf, int size, void *unused);
+static config_get_fn g_config_get;
+
+/* Is `name` one of the '+'-separated entries of a mod_path value? Compares each entry's last
+ * path part, with or without ".kpf". */
+__attribute__((unused)) static int mod_in_list(const char *list, const char *name)
 {
-    static const GUID saved_games = {0x4C5C32FF, 0xBB9D, 0x43B0, {0xB5, 0xB4, 0x2D, 0x72, 0xE5, 0x4E, 0xAA, 0xA4}};
-    WCHAR path[MAX_PATH + 128] = L"";
-    HMODULE sh = LoadLibraryA("shell32.dll"), ole = LoadLibraryA("ole32.dll");
-    typedef HRESULT (WINAPI *kfp_fn)(const GUID *, DWORD, HANDLE, PWSTR *);
-    typedef void (WINAPI *free_fn)(void *);
-    kfp_fn kfp = sh ? (kfp_fn)(void *)GetProcAddress(sh, "SHGetKnownFolderPath") : NULL;
-    free_fn ctfree = ole ? (free_fn)(void *)GetProcAddress(ole, "CoTaskMemFree") : NULL;
-    PWSTR dir = NULL;
-    if (kfp && kfp(&saved_games, 0, NULL, &dir) == S_OK && dir && wcslen(dir) < MAX_PATH)
-        wcscpy(path, dir);
-    if (dir && ctfree) ctfree(dir);
-    if (!path[0]) {
-        DWORD n = GetEnvironmentVariableW(L"USERPROFILE", path, MAX_PATH);
-        if (!n || n >= MAX_PATH) { mlog("Mods menu: cannot find the Saved Games folder - %s is off", name); return 0; }
-        wcscat(path, L"\\Saved Games");
-    }
-    wcscat(path, L"\\Nightdive Studios\\System Shock 2 Remastered\\cam_mod.ini");
-
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) { mlog("Mods menu: no cam_mod.ini yet - %s is off", name); return 0; }
-    static char buf[16384];
-    DWORD got = 0;
-    BOOL ok = ReadFile(f, buf, sizeof buf - 1, &got, NULL);
-    CloseHandle(f);
-    if (!ok) { mlog("Mods menu: cam_mod.ini unreadable - %s is off", name); return 0; }
-    buf[got] = 0;
-
-    /* find the line "mod_path <list>" */
-    const char *line = buf, *list = NULL;
-    while (line && *line) {
-        while (*line == ' ' || *line == '\t') line++;
-        if (!strncmp(line, "mod_path", 8) && (line[8] == ' ' || line[8] == '\t')) { list = line + 8; break; }
-        line = strchr(line, '\n');
-        if (line) line++;
-    }
-    if (!list) { mlog("Mods menu: no mod list in cam_mod.ini - %s is off", name); return 0; }
-    while (*list == ' ' || *list == '\t' || *list == '"') list++;
-
-    /* entries are separated by '+'; compare each one's last path part with the name */
-    int on = 0;
     size_t nlen = strlen(name);
     const char *p = list;
+    while (*p == ' ' || *p == '\t' || *p == '"') p++;
     while (*p && *p != '\r' && *p != '\n' && *p != '"') {
         const char *end = p;
         while (*end && *end != '+' && *end != '\r' && *end != '\n' && *end != '"') end++;
@@ -215,10 +187,41 @@ __attribute__((unused)) static int mod_enabled(const char *name)
         size_t len = (size_t)(end - last);
         if (len >= 4 && !_strnicmp(end - 4, ".kpf", 4)) len -= 4;
         while (len && (last[len - 1] == ' ' || last[len - 1] == '\t')) len--;
-        if (len == nlen && !_strnicmp(last, name, nlen)) on = 1;
+        if (len == nlen && !_strnicmp(last, name, nlen)) return 1;
         p = (*end == '+') ? end + 1 : end;
     }
-    mlog("Mods menu: %s is %s", name, on ? "ON" : "off - doing nothing");
+    return 0;
+}
+
+/* Finds the game's config getter. Call once at start-up; logs when it is missing. */
+__attribute__((unused)) static int mod_live_init(void)
+{
+    span_t text = text_section(GetModuleHandleA(NULL));
+    g_config_get = (config_get_fn)(void *)find_unique(text, "config getter", PAT_CONFIG_GET);
+    if (!g_config_get)
+        mlog("cannot read the game's mod list (unknown game version) - the mod stays off");
+    return g_config_get != NULL;
+}
+
+/* One native mod per DLL, so one cached answer. */
+__attribute__((unused)) static int mod_live(const char *name)
+{
+    static int state = -1; /* -1 not asked yet */
+    static DWORD asked;
+    static LONG busy;
+    if (!g_config_get) return 0;
+    DWORD now = GetTickCount();
+    if (state >= 0 && now - asked < 250) return state;
+    if (InterlockedExchange(&busy, 1)) return state > 0;
+    static char list[8192];
+    list[0] = 0;
+    int on = g_config_get("mod_path", list, (int)sizeof list, NULL) && mod_in_list(list, name);
+    asked = now;
+    if (on != state)
+        mlog("Mods menu: %s is %s", name, on ? "ON" : (state < 0 ? "off (press Add, then Apply, in the Mods menu)"
+                                                                : "off again - doing nothing"));
+    state = on;
+    InterlockedExchange(&busy, 0);
     return on;
 }
 
