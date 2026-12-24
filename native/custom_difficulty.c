@@ -27,6 +27,16 @@
  *    everything else in the game that depends on difficulty (object placement, the
  *    Impossible achievement, its "difficulty was changed" flag) keeps working unchanged.
  *
+ * 5. Iron Man and Hardcore. Every save the game makes goes through one function, which is
+ *    hooked: in an Iron Man game only the autosave slot is let through. The game itself only
+ *    autosaves when the player travels to another map, so the mod adds more, all of them only
+ *    while the player is out of danger (the script part reports that): once a fight is over,
+ *    when an objective changes, and when the player picked up, used or spent something. There
+ *    is no timer: with none of those, nothing happened that a save would keep. And one when
+ *    the player ends the game from the pause menu. Hardcore is Iron Man plus: the save is
+ *    deleted when the player dies for good. The choice is the campaign variable CDiffIron
+ *    (0 off, 1 Iron Man, 2 Hardcore), written when the game starts and never changed after.
+ *
  * Co-op: the host can choose settings in the lobby. They are written to the same quest
  * variables when the game starts; the engine sends quest variable changes to every player,
  * so each machine's copy of this mod finds them and uses them. "Difficulty" stays 5.
@@ -38,7 +48,7 @@
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.5-dev3"
+#define CD_VERSION "0.0.5-dev4"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))
@@ -68,6 +78,13 @@ static const build_t *g_b = &BUILDS[0]; /* the build of the running exe, once ve
 #define RVA_MP_SESSION      (g_b->mp_session)
 #define RVA_USER_PREFIX     (g_b->user_prefix)
 #define RVA_DO_LOAD         (g_b->do_load)
+#define RVA_DO_SAVE         (g_b->do_save)
+#define RVA_MENU_SAVE       (g_b->menu_save)
+#define RVA_SAVE_DESC       (g_b->save_desc)
+#define RVA_LOAD_GAME       (g_b->load_game)
+#define RVA_ENDGAME_SITE    (g_b->endgame_site)
+#define RVA_AUTOSAVE_FLAG   (g_b->autosave_flag)
+#define RVA_GAME_MODE       (g_b->game_mode)
 #define NETSRV_AM_HOST      (0xb8 / 8) /* the Networking service's vtable slot: BOOL AmHost() */
 
 static int hexval(char c)
@@ -199,6 +216,24 @@ static int g_mp_on;   /* the host chose something other than the Multiplayer val
 static int g_ctx_mp;  /* the dialog that is open was opened from the co-op lobby */
 static int g_mp_death; /* lobby choice: 1 = dead players stay dead until revived */
 
+/* Iron Man (only autosaves) and Hardcore (Iron Man, and the save is deleted on a final death). */
+enum { IRON_OFF, IRON_ON, IRON_HARDCORE };
+static int g_iron;      /* menu choice for the next new single-player game */
+static int g_mp_iron;   /* lobby choice for the next new co-op game */
+static int g_in_game;   /* the pause menu was opened more recently than the main menu */
+#define SLOT_NONE (-100)
+static int g_run_slot = SLOT_NONE; /* save slot the game being played was loaded from or last saved to */
+static int g_iron_clock;  /* ms of play since the last save (counted by the script part's reports) */
+static int g_iron_live = -1; /* what the running game uses, as last seen by the script part's report */
+static int g_st_seen;     /* the script part has reported the player's state for this game */
+static int g_st_alive;    /* ...the player is alive */
+static int g_iron_msg;    /* bit 0: a manual save was refused and the player has not been told yet */
+/* Something worth keeping happened since the last save: 1 a fight (an enemy attacked a player),
+ * 2 an objective changed, 4 the player picked up, used or spent something. */
+static int g_iron_due;
+#define IRON_MIN_GAP_MS (30 * 1000) /* never two autosaves closer together than this */
+static const char *const IRON_NAME[3] = {"off", "Iron Man", "Hardcore"};
+
 /* Co-op "stay dead until revived". The native part only holds back or lets through the game's
  * own respawn; the script part (custom_difficulty.kpf) decides when, and does the spectating. */
 static int g_death_mode;     /* from the save: this co-op game uses stay-dead */
@@ -286,7 +321,7 @@ static void save_cfg(void)
 {
     if (!g_cfg_path[0]) return;
     char buf[640];
-    int n = snprintf(buf, sizeof buf, "custom=%d\r\n", g_on);
+    int n = snprintf(buf, sizeof buf, "custom=%d\r\niron=%d\r\n", g_on, g_iron);
     if (g_have_last)
         for (int p = 0; p < NPARAM; p++)
             n += snprintf(buf + n, sizeof buf - n, "%s=%d\r\n", P_CFG[p], (int)(g_last[p] * 100.0f + 0.5f));
@@ -317,6 +352,7 @@ static void load_cfg(void)
         *eq = 0;
         int v = atoi(eq + 1);
         if (!strcmp(line, "custom")) on = v != 0;
+        if (!strcmp(line, "iron") && v >= 0 && v <= 2) g_iron = v;
         for (int p = 0; p < NPARAM; p++)
             if (!strcmp(line, P_CFG[p])) {
                 g_cur[p] = tidy(p, (float)v / 100.0f);
@@ -349,6 +385,12 @@ static q_set_fn g_q_set;
 static q_get_fn g_q_get;
 static q_exists_fn g_q_exists;
 static int g_quest_hooked;
+/* Reading a save: the game creates every variable stored in it through the same Create that a
+ * new game uses for "Difficulty". Counted here so the two can be told apart. */
+typedef intptr_t (*q_load_fn)(void *self, void *read, int type);
+static q_load_fn g_q_load;
+static int g_q_loading;
+#define QUEST_VT_LOAD 12
 
 static int ieq(const char *a, const char *b)
 {
@@ -422,9 +464,11 @@ static void host_rebroadcast(void *q)
     }
     if (g_q_exists(q, "CDiffDeath")) g_q_set(q, "CDiffDeath", g_q_get(q, "CDiffDeath"));
     if (g_q_exists(q, "CDiffImpossible")) g_q_set(q, "CDiffImpossible", g_q_get(q, "CDiffImpossible"));
+    if (g_q_exists(q, "CDiffIron")) g_q_set(q, "CDiffIron", g_q_get(q, "CDiffIron"));
 }
 
 static int mp_tier(void);
+static void mp_fix_iron(void);
 
 /* Host, new co-op game: write the lobby's choice into the campaign.
  * "CDiffImpossible" = 1 records that this session counts as Impossible from its first moment (the
@@ -435,6 +479,10 @@ static void host_stamp(void *q, const char *when)
     if (g_mp_on) write_vars(q, 1, 5, g_mp_cur);
     else q_put(q, "CDiffOn", 0);
     q_put(q, "CDiffDeath", g_mp_death);
+    q_put(q, "CDiffIron", g_mp_iron);
+    g_iron_clock = 0;
+    g_st_seen = 0;
+    if (g_mp_iron) mlog("new co-op game: %s", IRON_NAME[g_mp_iron]);
     int imp = mp_tier() == 4;
     q_put(q, "CDiffImpossible", imp);
     if (imp) mlog("new co-op game counts as Impossible: Deus Ex Machina can be earned (with Co-op Achievements)");
@@ -627,10 +675,19 @@ static void co_op_difficulty_set(void *q, const char *how)
     }
 }
 
+/* The game keeps each objective in a quest variable "Note_<deck>_<number>". */
+static int is_objective(const char *name)
+{
+    return name && (name[0] | 0x20) == 'n' && (name[1] | 0x20) == 'o' && (name[2] | 0x20) == 't' &&
+           (name[3] | 0x20) == 'e' && name[4] == '_';
+}
+
 static int hook_q_set(void *self, const char *name, int value)
 {
+    int changed = is_objective(name) && (!g_q_exists(self, name) || g_q_get(self, name) != value);
     int r = g_q_set(self, name, value);
     if (!cd_live()) return r;
+    if (changed) g_iron_due |= 2; /* Iron Man: worth an autosave once the player is out of danger */
     if (name && value == 5 && (name[0] | 0x20) == 'd' && ieq(name, "Difficulty")) {
         co_op_difficulty_set(self, "set");
         g_sync_state = -2;
@@ -638,11 +695,26 @@ static int hook_q_set(void *self, const char *name, int value)
     return r;
 }
 
+static intptr_t hook_q_load(void *self, void *read, int type)
+{
+    g_q_loading++;
+    intptr_t r = g_q_load(self, read, type);
+    g_q_loading--;
+    return r;
+}
+
 /* A new game creates "Difficulty". Stamp the settings chosen in the menu into the campaign. */
 static int hook_q_create(void *self, const char *name, int value, int type)
 {
+    if (is_objective(name) && !g_q_loading) g_iron_due |= 2; /* a new objective (not one read from a save) */
     if (!name || !ieq(name, "Difficulty") || value < 1 || value > 5 || !cd_live())
         return g_q_create(self, name, value, type);
+
+    if (g_q_loading && value != 5) {
+        /* A single-player save being read: it keeps the settings it was started with. */
+        g_sync_state = -2;
+        return g_q_create(self, name, value, type);
+    }
 
     if (value == 5) {
         /* Co-op. Only the host decides; what it writes is sent to the other players. */
@@ -665,6 +737,13 @@ static int hook_q_create(void *self, const char *name, int value, int type)
     } else if (g_q_exists(self, "CDiffOn")) {
         g_q_set(self, "CDiffOn", 0);
     }
+    /* Iron Man / Hardcore is fixed for the whole game from here on. */
+    if (g_iron || g_q_exists(self, "CDiffIron")) q_put(self, "CDiffIron", g_iron);
+    if (g_iron) mlog("new game: %s", IRON_NAME[g_iron]);
+    g_run_slot = SLOT_NONE; /* a new game has no save yet */
+    g_iron_due = 0;
+    g_iron_clock = 0;
+    g_st_seen = 0;
     g_sync_state = -2;
     return r;
 }
@@ -685,14 +764,16 @@ static void *quest_iface(void)
         g_q_set = (q_set_fn)vt[4];
         g_q_get = (q_get_fn)vt[5];
         g_q_exists = (q_exists_fn)vt[6];
+        g_q_load = (q_load_fn)vt[QUEST_VT_LOAD];
         void *nc = (void *)hook_q_create, *ng = (void *)hook_q_get;
         DWORD old;
-        if (VirtualProtect(vt, 8 * sizeof(void *), PAGE_READWRITE, &old)) {
+        if (VirtualProtect(vt, 16 * sizeof(void *), PAGE_READWRITE, &old)) {
             vt[3] = nc;
             vt[4] = (void *)hook_q_set;
             vt[5] = ng;
             vt[6] = (void *)hook_q_exists;
-            VirtualProtect(vt, 8 * sizeof(void *), old, &old);
+            vt[QUEST_VT_LOAD] = (void *)hook_q_load;
+            VirtualProtect(vt, 16 * sizeof(void *), old, &old);
             g_quest_hooked = 1;
             mlog("quest data hooked (vtable at exe+0x%llx)",
                  (unsigned long long)((uint8_t *)vt - g_exe));
@@ -721,13 +802,13 @@ static void ensure_quest_hooks(void)
 /* ------------------------------------------------------------------------------------
  * redirecting the game's table reads to the shadow table
  * ---------------------------------------------------------------------------------- */
-static diff_table_t *alloc_near_image(void)
+static void *alloc_near_image(DWORD prot)
 {
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(g_exe + ((IMAGE_DOS_HEADER *)g_exe)->e_lfanew);
     uintptr_t start = ((uintptr_t)g_exe + nt->OptionalHeader.SizeOfImage + 0xFFFF) & ~(uintptr_t)0xFFFF;
     for (uintptr_t a = start; a < (uintptr_t)g_exe + 0x70000000u; a += 0x10000) {
-        void *p = VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-        if (p) return (diff_table_t *)p;
+        void *p = VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, prot);
+        if (p) return p;
     }
     return NULL;
 }
@@ -746,6 +827,422 @@ static int game_get_difficulty(void);
 #define SVC_SHOCKGAME 0xea258 /* script services the native scripts keep pointers to */
 #define SVC_SCRIPTMAN 0xea278
 #define FD_ENTRY 0x37e70      /* PlayerScript::FinishDying(this): respawn or end the game */
+
+/* ------------------------------------------------------------------------------------
+ * Iron Man and Hardcore
+ *
+ * How the game saves (Steam build addresses):
+ *   DoShockSaveGame(slot, description) at exe+0x4d0730 writes every save. slot -1 is the
+ *   autosave ("save-quick.sav", in co-op "mpses<n>-auto.sav"), -2 the quick save
+ *   ("save-quick2.sav" / "mpses<n>-quick.sav"), 0 and up the numbered saves of the Save menu.
+ *   Its four callers: the Save menu, the quick save key, the console's save command, and the
+ *   frame loop when the byte at exe+0xee0b5c is set. The game sets that byte in one place only:
+ *   after it has moved the player to another map. That is the game's whole autosave.
+ * ---------------------------------------------------------------------------------- */
+static void dirty_all(void);
+
+/* What the game being played uses. Read from its campaign variables every time, so a load or
+ * a new game can never leave an old answer behind. */
+static int iron_now(void)
+{
+    if (!cd_live() || !*(void **)RVA(RVA_APP_AGGREGATE)) return IRON_OFF;
+    void *q = quest_iface();
+    if (!q) return IRON_OFF;
+    int v = 0;
+    if (g_q_exists(q, "Difficulty") && g_q_exists(q, "CDiffIron")) v = g_q_get(q, "CDiffIron");
+    quest_release(q);
+    return v == IRON_ON || v == IRON_HARDCORE ? v : IRON_OFF;
+}
+
+/* The game refuses its own quick save in this state (the player is dead or the game is ending). */
+static int game_can_save(void)
+{
+    uint8_t *gm = *(uint8_t **)RVA(RVA_GAME_MODE);
+    if (!gm || *(int *)(gm + 0x24) == 7) return 0;
+    if (g_st_seen && !g_st_alive) return 0;
+    return 1;
+}
+
+typedef intptr_t (*do_save_fn)(int slot, const char *desc);
+static do_save_fn g_do_save;
+
+static int save_folder(WCHAR *path);
+static void save_prefix(WCHAR *out, int max);
+
+/* The numbered slots the Save and Load menus always list in single player (they list 17 rows:
+ * the autosave, the quick save and these). */
+#define IRON_SLOTS 15
+
+/* The numbered slot a single-player Iron Man game keeps its one save in. A game that came from a
+ * numbered slot stays there; a new game takes the first empty one. -1 (the shared autosave)
+ * only when every numbered slot is taken. */
+static int iron_slot(void)
+{
+    if (g_run_slot >= 0) return g_run_slot;
+    WCHAR dir[MAX_PATH + 128], prefix[64], path[MAX_PATH + 260];
+    if (!save_folder(dir)) return -1;
+    save_prefix(prefix, 60);
+    for (int i = 0; i < IRON_SLOTS; i++) {
+        _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-%u.sav", dir, prefix, (unsigned)i);
+        path[MAX_PATH + 259] = 0;
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) return i;
+    }
+    mlog("no empty save slot for this game - using the Auto Save slot");
+    return -1;
+}
+
+/* The save's description with " (Iron Man)" or " (Hardcore)" on the end, as the Load menu shows
+ * it. The game keeps 79 characters of a description. */
+static const char *iron_desc(const char *desc, int iron, char *out /* 80 */)
+{
+    char tag[24];
+    snprintf(tag, sizeof tag, " (%s)", IRON_NAME[iron]);
+    if (!desc) desc = "";
+    if (strstr(desc, tag)) return desc;
+    int room = 79 - (int)strlen(tag);
+    snprintf(out, 80, "%.*s%s", room, desc, tag);
+    return out;
+}
+
+static intptr_t hook_do_save(int slot, const char *desc)
+{
+    int iron = iron_now();
+    char tagged[80];
+    if (iron && slot != -1) {
+        mlog("%s: save to slot %d refused - only the autosave is allowed", IRON_NAME[iron], slot);
+        g_iron_msg |= 1;
+        return (intptr_t)0xfffffc00u; /* what the game returns when it could not write the file */
+    }
+    if (iron) {
+        /* co-op keeps the session's own autosave file; single player gets a slot of its own */
+        if (game_get_difficulty() != 5) slot = iron_slot();
+        desc = iron_desc(desc, iron, tagged);
+    }
+    intptr_t r = g_do_save(slot, desc);
+    if (cd_live()) {
+        g_run_slot = slot;
+        g_iron_clock = 0;
+        g_iron_due = 0;
+        if (iron) mlog("%s: autosave written to slot %d (result %d)", IRON_NAME[iron], slot, (int)r);
+    }
+    return r;
+}
+
+typedef intptr_t (*load_game_fn)(int slot);
+static load_game_fn g_load_game;
+
+static int g_me_obj; /* this player's object, told by the script part once a second */
+static int player_dying(int obj);
+static int pay_respawn_obj(int obj);
+static int hardcore_wipe(int coop);
+
+/* Single-player Hardcore: between the killing blow and the end of the death sequence the pause
+ * menu still works, so the player could load the save or end the game and keep it. If the player
+ * is dying and no reconstruction is coming, the save goes now. */
+static void hardcore_dying_wipe(const char *doing)
+{
+    if (!cd_live() || iron_now() != IRON_HARDCORE || game_get_difficulty() == 5) return;
+    if (!g_me_obj || !player_dying(g_me_obj) || pay_respawn_obj(g_me_obj)) return;
+    mlog("Hardcore: %s while dying for good", doing);
+    hardcore_wipe(0);
+}
+
+/* Every load of a save comes through here (the Load menu, quick load, the console). */
+static intptr_t hook_load_game(int slot)
+{
+    if (cd_live()) {
+        hardcore_dying_wipe("loading a save");
+        /* The quick load key asks for the stock Quick Save slot, which an Iron Man game never
+         * writes: give it the game's own save instead. */
+        if (slot == -2 && g_run_slot >= 0 && iron_now() && game_get_difficulty() != 5) {
+            mlog("%s: quick load takes the game's own save (slot %d)", IRON_NAME[iron_now()], g_run_slot);
+            slot = g_run_slot;
+        }
+        g_me_obj = 0;
+        g_iron_due = 0; /* what happened in the game being left is not this save's business */
+        g_run_slot = slot;
+        g_iron_clock = 0;
+        g_st_seen = 0;
+    }
+    return g_load_game(slot);
+}
+
+/* The pause menu's End Game. In an Iron Man game the player would lose everything since the
+ * last autosave, so one is made first, the way the Save menu makes a save. */
+typedef void (*endgame_fn)(int);
+static endgame_fn g_endgame;
+
+static void hook_endgame(int arg)
+{
+    int iron = iron_now();
+    hardcore_dying_wipe("ending the game");
+    if (iron) {
+        if (game_can_save()) {
+            char desc[256] = "";
+            ((void (*)(char *, int))RVA(RVA_SAVE_DESC))(desc, 0);
+            mlog("%s: End Game chosen - saving first", IRON_NAME[iron]);
+            ((do_save_fn)RVA(RVA_MENU_SAVE))(-1, desc);
+        } else {
+            mlog("%s: End Game chosen while the player is dead - not saving", IRON_NAME[iron]);
+        }
+    }
+    g_endgame(arg);
+}
+
+/* Asks the game for an autosave on its next frame, exactly as it does after a map change. */
+static int request_autosave(void)
+{
+    if (!game_can_save()) return 0;
+    *(uint8_t *)RVA(RVA_AUTOSAVE_FLAG) = 1;
+    mlog("%s: autosave requested (%s%s%s)", IRON_NAME[iron_now()], g_iron_due & 1 ? "fight over " : "",
+         g_iron_due & 2 ? "objective changed " : "", g_iron_due & 4 ? "inventory changed" : "");
+    g_iron_clock = 0;
+    g_iron_due = 0;
+    return 1;
+}
+
+/* The folder the game keeps saves in, ending in a backslash. */
+static int save_folder(WCHAR *path /* MAX_PATH + 128 */)
+{
+    static const GUID saved_games = {0x4C5C32FF, 0xBB9D, 0x43B0, {0xB5, 0xB4, 0x2D, 0x72, 0xE5, 0x4E, 0xAA, 0xA4}};
+    HMODULE sh = LoadLibraryA("shell32.dll"), ole = LoadLibraryA("ole32.dll");
+    typedef HRESULT (WINAPI *kfp_fn)(const GUID *, DWORD, HANDLE, PWSTR *);
+    typedef void (WINAPI *free_fn)(void *);
+    kfp_fn kfp = sh ? (kfp_fn)(void *)GetProcAddress(sh, "SHGetKnownFolderPath") : NULL;
+    free_fn ctfree = ole ? (free_fn)(void *)GetProcAddress(ole, "CoTaskMemFree") : NULL;
+    PWSTR dir = NULL;
+    path[0] = 0;
+    if (kfp && kfp(&saved_games, 0, NULL, &dir) == S_OK && dir && wcslen(dir) < MAX_PATH) wcscpy(path, dir);
+    if (dir && ctfree) ctfree(dir);
+    if (!path[0]) {
+        DWORD n = GetEnvironmentVariableW(L"USERPROFILE", path, MAX_PATH);
+        if (!n || n >= MAX_PATH) return 0;
+        wcscat(path, L"\\Saved Games");
+    }
+    wcscat(path, L"\\Nightdive Studios\\System Shock 2 Remastered\\");
+    return 1;
+}
+
+/* The prefix the game puts before this user's save file names (usually empty). */
+static void save_prefix(WCHAR *out, int max)
+{
+    out[0] = 0;
+    const char *pre = *(const char **)RVA(RVA_USER_PREFIX);
+    MEMORY_BASIC_INFORMATION mi;
+    if (!pre || !VirtualQuery(pre, &mi, sizeof mi) || mi.State != MEM_COMMIT) return;
+    int n = (int)strnlen(pre, (size_t)max);
+    if (n >= max) return;
+    for (int i = 0; i <= n; i++) out[i] = pre[i] == '/' ? L'\\' : (WCHAR)(unsigned char)pre[i];
+}
+
+static int delete_save(const WCHAR *path)
+{
+    char shown[MAX_PATH + 200];
+    WideCharToMultiByte(CP_UTF8, 0, path, -1, shown, sizeof shown, NULL, NULL);
+    if (DeleteFileW(path)) { mlog("Hardcore: deleted %s", shown); return 1; }
+    DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) mlog("Hardcore: %s does not exist", shown);
+    else mlog("Hardcore: could NOT delete %s (error %lu)", shown, (unsigned long)e);
+    return 0;
+}
+
+/* Hardcore, the player died for good: delete the save of the game being played.
+ * Single player: the one slot this game was loaded from or last saved to (a new game that
+ * has not saved yet has none, and nothing is deleted). Co-op: every save of the session. */
+static int hardcore_wipe(int coop)
+{
+    WCHAR dir[MAX_PATH + 128], prefix[64], path[MAX_PATH + 260];
+    if (!save_folder(dir)) { mlog("Hardcore: the save folder was not found - nothing deleted"); return 0; }
+    save_prefix(prefix, 60);
+    int n = 0;
+    if (!coop) {
+        if (g_run_slot == SLOT_NONE) { mlog("Hardcore: this game has no save yet - nothing to delete"); return 0; }
+        if (g_run_slot == -1) _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-quick.sav", dir, prefix);
+        else if (g_run_slot == -2) _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-quick2.sav", dir, prefix);
+        else _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-%u.sav", dir, prefix, (unsigned)g_run_slot);
+        path[MAX_PATH + 259] = 0;
+        n = delete_save(path);
+        g_run_slot = SLOT_NONE;
+        return n;
+    }
+    int session = *(int *)RVA(RVA_MP_SESSION);
+    if (session < 0 || session > 999) { mlog("Hardcore: unknown co-op session - nothing deleted"); return 0; }
+    WCHAR pat[MAX_PATH + 260];
+    _snwprintf(pat, MAX_PATH + 259, L"%ls%lsmpses%d-*.sav", dir, prefix, session);
+    pat[MAX_PATH + 259] = 0;
+    /* the files are in the folder of the pattern */
+    WCHAR *slash = wcsrchr(pat, L'\\');
+    size_t dl = slash ? (size_t)(slash - pat) + 1 : 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) { mlog("Hardcore: co-op session %d has no saves", session); return 0; }
+    do {
+        if (dl + wcslen(fd.cFileName) >= MAX_PATH + 259) continue;
+        memcpy(path, pat, dl * sizeof(WCHAR));
+        wcscpy(path + dl, fd.cFileName);
+        n += delete_save(path);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+/* The script part reports once a second while a game runs. bits: 1 this player is alive, 2 no
+ * fight for a while (no enemy attacking, no health lost), 4 this is a map worth saving on, 8 there
+ * was a fight since the last report, 16 the player's inventory changed since the last report. An autosave is asked for
+ * when the first three are set, something happened since the last save (g_iron_due) and the last
+ * save is at least 30 seconds old. Returns bits for the script:
+ * 1 tell the player a manual save was refused. */
+static int iron_report(int bits)
+{
+    static DWORD last;
+    DWORD now = GetTickCount();
+    DWORD step = last ? now - last : 0;
+    last = now;
+    if (step > 2000) step = 2000; /* a pause, a load, the menu */
+    g_st_seen = 1;
+    g_st_alive = bits & 1;
+    int iron = iron_now();
+    if (iron != g_iron_live) {
+        if (iron || g_iron_live > 0) mlog("game: %s", iron ? IRON_NAME[iron] : "normal saving");
+        /* The pause menu shows or hides its Save entry. Only needed when another game was
+         * played before this one in the same run of the program. */
+        if (g_iron_live >= 0) dirty_all();
+        g_iron_live = iron;
+    }
+    int out = 0;
+    if (!iron) { g_iron_msg = 0; g_iron_clock = 0; g_iron_due = 0; return 0; }
+    if (bits & 8) g_iron_due |= 1;
+    if (bits & 16) g_iron_due |= 4;
+    if (g_iron_msg & 1) { g_iron_msg &= ~1; out |= 1; }
+    g_iron_clock += (int)step;
+    int coop = game_get_difficulty() == 5;
+    if (g_iron_due && g_iron_clock >= IRON_MIN_GAP_MS && (bits & 7) == 7 && (!coop || am_host()))
+        request_autosave();
+    return out;
+}
+
+/* Is the player script's "PayRespawn" set? Then FinishDying rebuilds the player at the deck's
+ * reconstruction machine; otherwise, in single player, it ends the game. */
+static int pay_respawn_set(void *ps)
+{
+    if (!g_scripts) return 0;
+    void *sm = *(void **)(g_scripts + SVC_SCRIPTMAN);
+    if (!sm) return 0;
+    struct { int obj; int pad; const char *cls; const char *name; } key;
+    struct { int val; int pad; int type; int pad2; } mp = {0, 0, 0, 0};
+    key.obj = *(int *)((uint8_t *)ps + 0x10);
+    key.pad = 0;
+    key.cls = ((const char *(*)(void *))(*(void ***)ps)[0x18 / 8])(ps);
+    key.name = "PayRespawn";
+    if (!((int (*)(void *, void *))(*(void ***)sm)[0xe8 / 8])(sm, &key)) return 0;
+    ((void (*)(void *, void *, void *))(*(void ***)sm)[0xf0 / 8])(sm, &key, &mp);
+    return (mp.type == 1 || mp.type == 2) && mp.val != 0;
+}
+
+/* The same question for a player object, outside the death code. */
+static char g_fd_cls[64];
+static int pay_respawn_obj(int obj)
+{
+    if (!g_fd_cls[0] || !g_scripts || GetModuleHandleA(SCRIPT_DLL) != (HMODULE)g_scripts) return 0;
+    void *sm = *(void **)(g_scripts + SVC_SCRIPTMAN);
+    if (!sm) return 0;
+    struct { int obj; int pad; const char *cls; const char *name; } key = {obj, 0, g_fd_cls, "PayRespawn"};
+    struct { int val; int pad; int type; int pad2; } mp = {0, 0, 0, 0};
+    if (!((int (*)(void *, void *))(*(void ***)sm)[0xe8 / 8])(sm, &key)) return 0;
+    ((void (*)(void *, void *, void *))(*(void ***)sm)[0xf0 / 8])(sm, &key, &mp);
+    return (mp.type == 1 || mp.type == 2) && mp.val != 0;
+}
+
+/* The quick save key and the console's "quicksave" command print "Saving game..." before the save
+ * is tried, so in an Iron Man game the player saw that and then the refusal. Both are entries
+ * {name, 0, function} in two tables of the game's data; the functions are swapped for these, which
+ * do nothing in an Iron Man game. The entries are found by the name, so no address is needed. */
+typedef intptr_t (*cmd_fn)(void *, void *, void *, void *);
+static cmd_fn g_qs_orig[2];
+
+static intptr_t qs_call(int i, void *a, void *b, void *c, void *d)
+{
+    int iron = iron_now();
+    if (iron) {
+        mlog("%s: quick save refused", IRON_NAME[iron]);
+        g_iron_msg |= 1;
+        return 0;
+    }
+    return g_qs_orig[i](a, b, c, d);
+}
+static intptr_t qs_wrap0(void *a, void *b, void *c, void *d) { return qs_call(0, a, b, c, d); }
+static intptr_t qs_wrap1(void *a, void *b, void *c, void *d) { return qs_call(1, a, b, c, d); }
+
+/* Finds the entries. Returns how many (2 expected) and their function slots. */
+static int find_quicksave_cmds(uint8_t *img, void ***slots /* 2 */)
+{
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(img + ((IMAGE_DOS_HEADER *)img)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    uint8_t *rd = NULL, *da = NULL, *tx = NULL;
+    size_t rdn = 0, dan = 0, txn = 0;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (!memcmp(sec[i].Name, ".rdata\0", 7)) { rd = img + sec[i].VirtualAddress; rdn = sec[i].Misc.VirtualSize; }
+        if (!memcmp(sec[i].Name, ".data\0", 6)) { da = img + sec[i].VirtualAddress; dan = sec[i].Misc.VirtualSize; }
+        if (!memcmp(sec[i].Name, ".text\0", 6)) { tx = img + sec[i].VirtualAddress; txn = sec[i].Misc.VirtualSize; }
+    }
+    if (!rd || !da || !tx || rdn < 16 || dan < 32) return 0;
+    static const char name[] = "\0quicksave";  /* with both terminators: the whole string */
+    uint8_t *str = NULL;
+    for (size_t i = 0; i + sizeof name <= rdn; i++)
+        if (!memcmp(rd + i, name, sizeof name)) { str = rd + i + 1; break; }
+    if (!str) return 0;
+    int n = 0;
+    for (size_t i = 0; i + 24 <= dan; i += 8) {
+        void **e = (void **)(da + i);
+        if (e[0] != (void *)str || e[1] != NULL) continue;
+        uint8_t *fn = (uint8_t *)e[2];
+        if (fn < tx || fn >= tx + txn) continue;
+        if (n < 2) slots[n] = &e[2];
+        n++;
+    }
+    return n;
+}
+
+static void install_quicksave_wrap(void)
+{
+    void **slots[2];
+    int n = find_quicksave_cmds(g_exe, slots);
+    if (n != 2) { mlog("Iron Man: quick save commands not found (%d) - a refused quick save still shows \"Saving game\"", n); return; }
+    static const cmd_fn wrap[2] = {qs_wrap0, qs_wrap1};
+    for (int i = 0; i < 2; i++) {
+        DWORD old;
+        g_qs_orig[i] = (cmd_fn)*slots[i];
+        if (!VirtualProtect(slots[i], 8, PAGE_READWRITE, &old)) { mlog("Iron Man: quick save command %d could not be changed", i); continue; }
+        *slots[i] = (void *)wrap[i];
+        VirtualProtect(slots[i], 8, old, &old);
+    }
+    mlog("Iron Man: quick save commands wrapped");
+}
+
+static void install_save_hooks(void)
+{
+    install_quicksave_wrap();
+    g_do_save = (do_save_fn)hook_entry(RVA(RVA_DO_SAVE), (void *)hook_do_save, 14);
+    g_load_game = (load_game_fn)hook_entry(RVA(RVA_LOAD_GAME), (void *)hook_load_game, 14);
+    /* End Game: the call in the pause menu's handler is pointed at a small jump placed near the
+     * exe (a call can only reach 2 GB), which goes on to hook_endgame. */
+    uint8_t *site = RVA(RVA_ENDGAME_SITE); /* 33 c9  e8 rel32 */
+    uint8_t *thunk = (uint8_t *)alloc_near_image(PAGE_EXECUTE_READWRITE);
+    int end_ok = 0;
+    if (thunk && site[2] == 0xe8) {
+        int32_t rel;
+        memcpy(&rel, site + 3, 4);
+        g_endgame = (endgame_fn)(site + 7 + rel);
+        void *fn = (void *)hook_endgame;
+        thunk[0] = 0x48; thunk[1] = 0xb8; memcpy(thunk + 2, &fn, 8); /* mov rax, hook_endgame */
+        thunk[10] = 0xff; thunk[11] = 0xe0;                          /* jmp rax */
+        FlushInstructionCache(GetCurrentProcess(), thunk, 12);
+        int32_t to = (int32_t)(thunk - (site + 7));
+        end_ok = write_code(site + 3, &to, 4);
+    }
+    mlog("Iron Man: save %s, load %s, End Game %s", g_do_save ? "hooked" : "NOT hooked",
+         g_load_game ? "hooked" : "NOT hooked", end_ok ? "hooked" : "NOT hooked");
+}
 
 static int staydead_active(void)
 {
@@ -832,7 +1329,15 @@ static void set_pay_respawn(void *ps)
 
 static intptr_t hook_finish_dying(void *ps, void *a, void *b, void *c)
 {
-    if (!staydead_active()) { g_holding = 0; return g_fd_orig(ps, a, b, c); }
+    if (!staydead_active()) {
+        g_holding = 0;
+        /* Single player: without "PayRespawn" this call ends the game. */
+        if (cd_live() && game_get_difficulty() != 5 && iron_now() == IRON_HARDCORE && !pay_respawn_set(ps)) {
+            mlog("Hardcore: the player died for good");
+            hardcore_wipe(0);
+        }
+        return g_fd_orig(ps, a, b, c);
+    }
     if (g_release) {
         int kind = g_release;
         g_release = 0;
@@ -1091,6 +1596,16 @@ static int script_call(const char *what)
         hook_finish_dying(g_fd_this, NULL, NULL, NULL);
         return 1;
     }
+    if (!strcmp(what, "iron")) return iron_now();
+    if (!strncmp(what, "ironst_", 7)) return iron_report(atoi(what + 7));
+    if (!strncmp(what, "ironme_", 7)) { g_me_obj = atoi(what + 7); return 1; }
+    if (!strcmp(what, "wipe")) {
+        /* Co-op, everyone is dead: the host deletes the session's saves. */
+        if (iron_now() != IRON_HARDCORE || !am_host()) return 0;
+        mlog("Hardcore: the whole team is dead");
+        hardcore_wipe(1);
+        return 1;
+    }
     if (!strcmp(what, "lastslot")) return last_save_slot();
     if (!strncmp(what, "mpload_", 7)) return mp_load(atoi(what + 7) - 100);
     if (!strcmp(what, "keys")) return input_state();
@@ -1325,6 +1840,7 @@ static void menu_set_preset(int t)
         if (t < 1 || t > 5 || t == current_preset()) return;
         for (int k = 0; k < NPARAM; k++) g_mp_cur[k] = preset(t, k);
         g_mp_death = t != 5;
+        mp_fix_iron();
         mlog("co-op menu: preset %s, dead players %s", DIFF_NAME[t],
              g_mp_death ? "stay dead until revived" : "respawn on the level");
         mp_menu_change();
@@ -1343,25 +1859,52 @@ static void menu_set_preset(int t)
     apply_menu_change();
 }
 
+/* Adds " (Iron Man)" or " (Hardcore)" to a difficulty name. */
+static void name_add_iron(char *out, size_t n, int iron)
+{
+    size_t len = strlen(out);
+    if (iron == IRON_ON) snprintf(out + len, n - len, " (Iron Man)");
+    else if (iron == IRON_HARDCORE) snprintf(out + len, n - len, " (Hardcore)");
+}
+
+/* Hardcore needs a death that is final, which co-op only has with "stay dead until revived". */
+static void mp_fix_iron(void)
+{
+    if (g_mp_iron == IRON_HARDCORE && !g_mp_death) {
+        g_mp_iron = IRON_ON;
+        mlog("co-op menu: Hardcore needs \"stay dead until revived\" - changed to Iron Man");
+    }
+}
+
+/* The Iron Man choice the menus show: the running game's own while one is being played (it can
+ * no longer be changed then), otherwise the choice for the next new game. */
+static int menu_iron(void)
+{
+    if (g_ctx_mp) return g_mp_iron;
+    return g_in_game ? iron_now() : g_iron;
+}
+
 static void mp_name(char *out, size_t n)
 {
-    {
-        int exact = mp_exact(), tier = mp_tier();
-        if (exact == 5) snprintf(out, n, "Multiplayer");
-        else if (exact) snprintf(out, n, "%s", DIFF_NAME[exact]);
-        else if (tier) snprintf(out, n, "%s (Custom)", DIFF_NAME[tier]);
-        else snprintf(out, n, "Custom");
-    }
+    int exact = mp_exact(), tier = mp_tier();
+    if (exact == 5) snprintf(out, n, "Multiplayer");
+    else if (exact) snprintf(out, n, "%s", DIFF_NAME[exact]);
+    else if (tier) snprintf(out, n, "%s (Custom)", DIFF_NAME[tier]);
+    else snprintf(out, n, "Custom");
+    name_add_iron(out, n, g_mp_iron);
 }
 
 static void menu_name(char *out, size_t n)
 {
     if (g_ctx_mp) { mp_name(out, n); return; }
-    if (!g_on) { snprintf(out, n, "%s", DIFF_NAME[current_standard()]); return; }
-    int exact = find_exact(g_cur), tier = find_tier(g_cur);
-    if (exact == 5) snprintf(out, n, "%s (Multiplayer)", DIFF_NAME[tier ? tier : 1]);
-    else if (tier) snprintf(out, n, "%s (Custom)", DIFF_NAME[tier]);
-    else snprintf(out, n, "Custom"); /* easier than Easy somewhere */
+    if (!g_on) snprintf(out, n, "%s", DIFF_NAME[current_standard()]);
+    else {
+        int exact = find_exact(g_cur), tier = find_tier(g_cur);
+        if (exact == 5) snprintf(out, n, "%s (Multiplayer)", DIFF_NAME[tier ? tier : 1]);
+        else if (tier) snprintf(out, n, "%s (Custom)", DIFF_NAME[tier]);
+        else snprintf(out, n, "Custom"); /* easier than Easy somewhere */
+    }
+    name_add_iron(out, n, menu_iron());
 }
 
 /* ------------------------------------------------------------------------------------
@@ -1375,18 +1918,23 @@ static void menu_name(char *out, size_t n)
  * ---------------------------------------------------------------------------------- */
 enum {
     V_ON = NPARAM, /* 1 while custom is selected */
-    V_STOCK,       /* the standard difficulty, or 0 while custom is selected */
+    V_STOCK,       /* the standard difficulty, or 0 while custom or Iron Man is selected */
     V_PRESET,      /* dialog: preset selector (0 = custom) */
     V_MP,          /* 1 while the dialog was opened from the co-op lobby */
     V_NAME,        /* text: "Hard", "Hard (Custom)", "Hard (Multiplayer)", "Custom" */
     V_MPNAME,      /* text: the co-op lobby selection, whichever dialog is open */
     V_DEATH,       /* co-op lobby: 1 = dead players stay dead until revived */
     V_REZON,       /* tickbox: reconstruction costs 10 nanites */
+    V_IRON,        /* dialog: 0 normal saving, 1 Iron Man, 2 Hardcore */
+    V_IRONLIVE,    /* the same for the game being played (pause menu) */
+    V_LOCKED,      /* 1 while a single-player game is running: Iron Man can no longer be changed */
+    V_ANY,         /* 1 while custom values or Iron Man / Hardcore are chosen for a new game */
     NVAR
 };
 static const char *const VAR_NAME[NVAR] = {
     "cd_cost", "cd_hp", "cd_hp_end", "cd_psi", "cd_psi_stat", "cd_loot", "cd_repl", "cd_rez",
     "cd_on", "cd_stock", "cd_preset", "cd_mp", "cd_name", "cd_mp_name", "cd_death", "cd_rez_on",
+    "cd_iron", "cd_iron_live", "cd_locked", "cd_any",
 };
 
 typedef struct { void **vtbl; intptr_t var; } fimpl_t;
@@ -1417,18 +1965,20 @@ static void variant_set_string(void *variant, const char *s)
     ((void (*)(void *))RVA(RVA_VARIANT_CLEAR))(variant);
     msstring_t *dst = (msstring_t *)((uint8_t *)variant + 8);
     size_t n = strlen(s);
-    if (n > 31) n = 31;
+    if (n > 63) n = 63;
     if (n <= 15) {
         memset(dst, 0, sizeof *dst);
         memcpy(dst->u.buf, s, n);
         dst->cap = 15;
     } else {
-        /* Freed later by the game, so it has to come from the game's allocator. */
-        char *mem = ((char *(*)(size_t))RVA(RVA_OPERATOR_NEW))(32);
+        /* Freed later by the game, so it has to come from the game's allocator. The sizes are
+         * the ones MSVC's std::string itself uses (capacity 31 or 63, one more byte allocated). */
+        size_t cap = n <= 31 ? 31 : 63;
+        char *mem = ((char *(*)(size_t))RVA(RVA_OPERATOR_NEW))(cap + 1);
         memcpy(mem, s, n);
         mem[n] = 0;
         dst->u.ptr = mem;
-        dst->cap = 31;
+        dst->cap = cap;
     }
     dst->size = n;
     *(uint64_t *)variant = VARIANT_STRING;
@@ -1444,16 +1994,22 @@ static void get_call(fimpl_t *self, void *variant)
     case V_MP: variant_set_float(variant, (float)g_ctx_mp); break;
     case V_DEATH: variant_set_float(variant, (float)g_mp_death); break;
     case V_REZON: variant_set_bool(variant, effective(P_REZ) >= 5.0f); break;
-    case V_STOCK: variant_set_float(variant, g_on ? 0.0f : (float)current_standard()); break;
+    /* With Iron Man chosen the page shows our own line ("Normal (Iron Man)") in place of the
+     * standard difficulty's help text, which sits in the same spot. */
+    case V_STOCK: variant_set_float(variant, g_on || menu_iron() ? 0.0f : (float)current_standard()); break;
     case V_PRESET: variant_set_float(variant, (float)current_preset()); break;
+    case V_IRON: variant_set_float(variant, (float)menu_iron()); break;
+    case V_IRONLIVE: variant_set_float(variant, (float)iron_now()); break;
+    case V_LOCKED: variant_set_float(variant, (float)(!g_ctx_mp && g_in_game)); break;
+    case V_ANY: variant_set_float(variant, (float)(g_on || menu_iron())); break;
     case V_NAME: {
-        char name[40];
+        char name[64];
         menu_name(name, sizeof name);
         variant_set_string(variant, name);
         break;
     }
     case V_MPNAME: {
-        char name[40];
+        char name[64];
         mp_name(name, sizeof name);
         variant_set_string(variant, name);
         break;
@@ -1488,9 +2044,28 @@ static void set_call(fimpl_t *self, void *variant)
     } else if (var == V_DEATH) {
         if ((n == 0 || n == 1) && n != g_mp_death) {
             g_mp_death = n;
+            mp_fix_iron();
             mlog("co-op menu: dead players %s", n ? "stay dead until revived" : "respawn on the level");
             dirty_all();
         }
+    } else if (var == V_IRON) {
+        if (n < IRON_OFF || n > IRON_HARDCORE || n == menu_iron()) return;
+        if (g_ctx_mp) {
+            g_mp_iron = n;
+            if (n == IRON_HARDCORE && !g_mp_death) {
+                g_mp_death = 1;
+                mlog("co-op menu: Hardcore - dead players now stay dead until revived");
+            }
+            mlog("co-op menu: saving: %s", n ? IRON_NAME[n] : "normal");
+        } else if (g_in_game) {
+            mlog("menu: Iron Man / Hardcore cannot be changed during a game");
+            return;
+        } else {
+            g_iron = n;
+            mlog("menu: saving: %s", n ? IRON_NAME[n] : "normal");
+            save_cfg();
+        }
+        dirty_all();
     } else if (var == V_PRESET) {
         if (n >= 0 && n <= 5) menu_set_preset(n);
     }
@@ -1573,11 +2148,13 @@ extern const char cd_dialog_rml[], cd_dialog_rml_end[];
 static const char NEWGAME_INSERT[] =
     "<kex_button class=\"game_config hide_console hide_mp nav_auto\" "
     "style=\"position: absolute; top: 392dp; right: 40dp;\" "
-    "data-class-selected=\"cd_on == 1\" onclick=\"ev_dialog\" "
+    "data-class-selected=\"cd_any == 1\" onclick=\"ev_dialog\" "
     "kex-dialog-next=\"" DIALOG_FILE "\">Custom Difficulty</kex_button>\n"
-    "            <div class=\"help_difficulty\" data-class-show=\"cd_on == 1\">"
-    "Custom difficulty: {{ cd_name }}. Named after the hardest standard difficulty "
-    "whose settings it all meets or exceeds.</div>\n            ";
+    "            <div class=\"help_difficulty\" data-class-show=\"cd_any == 1\">"
+    "Difficulty: {{ cd_name }}.<span data-if=\"cd_on == 1\"> Named after the hardest standard "
+    "difficulty whose settings it all meets or exceeds.</span><span data-if=\"cd_iron == 1\"> Iron "
+    "Man: only autosaves.</span><span data-if=\"cd_iron == 2\"> Hardcore: only autosaves, and the "
+    "save is deleted when you die for good.</span></div>\n            ";
 
 /* Replaces the Difficulty selector of the Options menu. */
 static const char OPTIONS_LINK[] =
@@ -1701,6 +2278,34 @@ static char *patch_menu_file(const char *file, char *buf, size_t *n)
         mlog("menu: %s edited", file);
         return out;
     }
+    if (ieq(file, "sim.rml")) {
+        /* Pause menu. While the game being played is Iron Man or Hardcore: no Save Game entry and
+         * no quick save hint, the entries below Save Game take the next lower number picture, and
+         * End Game says what it does. Everything hangs on cd_iron_live, so the same page is right
+         * for any game. */
+        const edit_t edits[] = {
+            {"<div class=\"container sim_menu\">",
+             "<div class=\"container sim_menu\" data-model=\"shock2_options\">", 1},
+            {"<kex_button class=\"nav_auto main_menu hide_mp\" onclick=\"ev_push_menu\" kex-menu-next=\"save_game.rml\">",
+             "<kex_button class=\"nav_auto main_menu hide_mp\" data-if=\"cd_iron_live == 0\" onclick=\"ev_push_menu\" kex-menu-next=\"save_game.rml\">", 1},
+            {"<kex_button class=\"nav_auto main_menu mp_host_only\" onclick=\"ev_push_menu\" kex-menu-next=\"save_game.rml\">",
+             "<kex_button class=\"nav_auto main_menu mp_host_only\" data-if=\"cd_iron_live == 0\" onclick=\"ev_push_menu\" kex-menu-next=\"save_game.rml\">", 1},
+            {"<div class=\"quick_label ", "<div data-if=\"cd_iron_live == 0\" class=\"quick_label ", 2},
+            {"<span class=\"menu_slot slot_4\"></span><span>$main:options</span>",
+             "<span class=\"menu_slot\" data-class-slot_4=\"cd_iron_live == 0\" data-class-slot_3=\"cd_iron_live != 0\"></span><span>$main:options</span>", 1},
+            {"<span class=\"menu_slot slot_4\"></span><span>$main:players</span>",
+             "<span class=\"menu_slot\" data-class-slot_4=\"cd_iron_live == 0\" data-class-slot_3=\"cd_iron_live != 0\"></span><span>$main:players</span>", 1},
+            {"<span class=\"menu_slot slot_5\"></span><span>$main:options</span>",
+             "<span class=\"menu_slot\" data-class-slot_5=\"cd_iron_live == 0\" data-class-slot_4=\"cd_iron_live != 0\"></span><span>$main:options</span>", 1},
+            {"<span class=\"menu_slot slot_5\"></span><span>$main:endGame</span>",
+             "<span class=\"menu_slot\" data-class-slot_5=\"cd_iron_live == 0\" data-class-slot_4=\"cd_iron_live != 0\"></span>"
+             "<span data-if=\"cd_iron_live == 0\">$main:endGame</span><span data-if=\"cd_iron_live != 0\">Save and End Game</span>", 1},
+            {"<span class=\"menu_slot slot_6\"></span><span>$main:endGame</span>",
+             "<span class=\"menu_slot\" data-class-slot_6=\"cd_iron_live == 0\" data-class-slot_5=\"cd_iron_live != 0\"></span>"
+             "<span data-if=\"cd_iron_live == 0\">$main:endGame</span><span data-if=\"cd_iron_live != 0\">Save and End Game</span>", 1},
+        };
+        return apply_edits(file, buf, n, edits, (int)(sizeof edits / sizeof edits[0]));
+    }
     if (ieq(file, "multi_create_lobby.rml")) {
         const char *anchor = "<kex_button class=\"legend changesess\"";
         static char rep_buf[1200];
@@ -1775,6 +2380,9 @@ static uintptr_t hook_fi_open(void *self, const msstring_t *path)
         g_stamp_pending = 0;
         g_rehold = 0;
     }
+    /* Which menu was opened last tells whether a game is running. */
+    if (ieq(file, "sim.rml")) g_in_game = 1;
+    else if (ieq(file, "main.rml") || ieq(file, "new_game.rml") || ieq(file, "multi_main.rml")) g_in_game = 0;
     /* Without our variables the edited menus would refer to things that do not exist. */
     if (!g_vars_bound) return g_fi_open(self, path);
 
@@ -1786,9 +2394,10 @@ static uintptr_t hook_fi_open(void *self, const msstring_t *path)
         memcpy(copy, cd_dialog_rml, len);
         return vf_new(copy, len);
     }
-    if (ieq(file, "new_game.rml") || ieq(file, "options.rml") || ieq(file, "multi_create_lobby.rml")) {
+    if (ieq(file, "new_game.rml") || ieq(file, "options.rml") || ieq(file, "multi_create_lobby.rml") ||
+        ieq(file, "sim.rml")) {
         /* These single-player pages show the single-player selection. */
-        if (!ieq(file, "multi_create_lobby.rml")) g_ctx_mp = 0;
+        if (ieq(file, "new_game.rml") || ieq(file, "options.rml")) g_ctx_mp = 0;
         uintptr_t h = g_fi_open(self, path);
         if (!h) return 0;
         size_t len = g_fi_length(self, h);
@@ -1920,7 +2529,7 @@ static void start(void)
         return;
     }
     g_real = (diff_table_t *)RVA(RVA_DIFF_TABLE);
-    g_shadow = alloc_near_image();
+    g_shadow = (diff_table_t *)alloc_near_image(PAGE_READWRITE);
     if (!g_shadow) { mlog("could not allocate memory near the exe - nothing changed"); return; }
 
     init_cfg_path();
@@ -1932,6 +2541,7 @@ static void start(void)
     if (!g_orig_bind) { mlog("could not hook the menu variable binder - nothing changed"); return; }
     if (!install_file_hooks()) { mlog("menus not changed"); return; }
     if (!mod_live_init()) return;
+    install_save_hooks();
     mlog("ready: starts working once Custom Difficulty is in the Mods menu's installed list");
 }
 
@@ -1948,6 +2558,10 @@ __declspec(dllexport) int cd_selftest(HMODULE image, const char *log_path)
     if (verify_image((uint8_t *)image)) r |= 1;
     void **vt = find_vtable((uint8_t *)image, ".?AVkexShock2RmlFileInterface@@");
     if (vt && (uint8_t *)vt[1] == (uint8_t *)image + RVA_FILEIF_OPEN) r |= 2;
+    void **slots[2];
+    int nq = find_quicksave_cmds((uint8_t *)image, slots);
+    if (nq == 2) r |= 4;
+    mlog("selftest: quick save command entries found: %d", nq);
     mlog("selftest: result=%d", r);
     return r;
 }
@@ -1969,6 +2583,31 @@ __declspec(dllexport) int cd_test_classify(const float *v)
     float t[NPARAM];
     for (int p = 0; p < NPARAM; p++) t[p] = tidy(p, v[p]);
     return find_tier(t) + 10 * find_exact(t);
+}
+
+/* Runs the Hardcore delete against a mapped copy of the game exe: single player with the given
+ * slot (coop = 0), or the co-op session number found in the image (coop = 1). Returns the number
+ * of files deleted. Only for the offline test: it deletes real files in the save folder. */
+__declspec(dllexport) int cd_test_wipe(HMODULE image, int slot, int coop, const char *log_path)
+{
+    if (log_path) snprintf(g_log_path, sizeof g_log_path, "%s", log_path);
+    g_exe = (uint8_t *)image;
+    if (!verify_image(g_exe)) return -1;
+    g_run_slot = slot;
+    return hardcore_wipe(coop);
+}
+
+/* Offline test of the Iron Man slot choice and save label: returns the slot a game that was
+ * loaded from run_slot (-100: a new game) would save to, and writes the labelled description. */
+__declspec(dllexport) int cd_test_slot(HMODULE image, int run_slot, const char *desc, int iron, char *out80, const char *log_path)
+{
+    if (log_path) snprintf(g_log_path, sizeof g_log_path, "%s", log_path);
+    g_exe = (uint8_t *)image;
+    if (!verify_image(g_exe)) return -99;
+    g_run_slot = run_slot;
+    const char *d = iron_desc(desc, iron, out80);
+    if (d != out80) snprintf(out80, 80, "%s", d);
+    return iron_slot();
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)

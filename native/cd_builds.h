@@ -4,7 +4,7 @@
 
 typedef struct { uint32_t rva; const char *hex; const char *what; } check_t;
 typedef struct { uint32_t disp_rva; int col; } site_t;
-#define NCHECK 25
+#define NCHECK 32
 #define NIMGREL 8
 #define NRIPREL 2
 
@@ -28,6 +28,13 @@ typedef struct {
     uint32_t mp_session;  /* int: number of the co-op session */
     uint32_t user_prefix;  /* const char *: prefix of this user's save files */
     uint32_t do_load;  /* the menu's DoLoad(int slot): loads a save for every player */
+    uint32_t do_save;  /* int DoShockSaveGame(int slot, const char *desc): every save goes through it */
+    uint32_t menu_save;  /* int (int slot, const char *desc): the Save menu's save */
+    uint32_t save_desc;  /* void (char buf[64]): the description the game gives an autosave */
+    uint32_t load_game;  /* void (int slot): loads a save */
+    uint32_t endgame_site;  /* pause menu, End Game: xor ecx, ecx; call EndGame */
+    uint32_t autosave_flag;  /* byte: 1 = make an autosave on the next frame */
+    uint32_t game_mode;  /* pointer; int at +0x24 is 7 while saving is not allowed */
     check_t checks[NCHECK];
     site_t imgrel[NIMGREL]; /* readers of the table as [image base + index*4 + disp32] */
     site_t riprel[NRIPREL]; /* readers that take a column address with lea reg, [rip + disp32] */
@@ -35,7 +42,7 @@ typedef struct {
 
 static const build_t BUILDS[] = {
     { "Steam, March 2026",
-      0x7ce060, 0x793c10, 0x574550, 0x574ed0, 0x574f70, 0xdf7e88, 0x5a3dc0, 0x783220, 0x9efde8, 0x14ac020, 0xb4ba70, 0xdf7fb0, 0x1317030, 0x5ad900, 0x14dd0a8, 0x14de350, 0xe8a508, 0x585140,
+      0x7ce060, 0x793c10, 0x574550, 0x574ed0, 0x574f70, 0xdf7e88, 0x5a3dc0, 0x783220, 0x9efde8, 0x14ac020, 0xb4ba70, 0xdf7fb0, 0x1317030, 0x5ad900, 0x14dd0a8, 0x14de350, 0xe8a508, 0x585140, 0x4d0730, 0x4d2120, 0x4d42d0, 0x4d2ee0, 0x54fcfb, 0xee0b5c, 0x14de728,
       {
         {0x7ce060, "48895c24104c894c24204c8944241855", "BindFunc entry"},
         {0x57bfe7, "e8247c2100", "call Variant::Clear"},
@@ -52,6 +59,13 @@ static const build_t BUILDS[] = {
         {0x2df114, "488b0d8ddf1f01", "AmHost: Networking service"},
         {0x2df11e, "ff90b8000000", "AmHost: vtable call"},
         {0x585140, "48895c2418894c2408574883ec608bf9", "DoLoad entry"},
+        {0x4d0730, "48895c2410894c24085556574154415541564157", "DoShockSaveGame entry"},
+        {0x4d2120, "48895c24084889742410574883ec20488bda8bf1", "menu save entry"},
+        {0x4d42d0, "89542410534881ec70020000", "autosave description entry"},
+        {0x4d2ee0, "48895c24085556574154415541564157488dac2490f8ffff", "load game entry"},
+        {0x54fcfb, "33c9e87e22dbff", "End Game: call site"},
+        {0x07e7e6, "803d6f23e60000", "frame loop: autosave flag"},
+        {0x4d2a8d, "488b0594bc000183782407", "quicksave: game mode check"},
         {0x09b3b5, "30703101", "table read: upgrade cost (1)"},
         {0x09b486, "30703101", "table read: upgrade cost (2)"},
         {0x09b556, "30703101", "table read: upgrade cost (3)"},
@@ -66,7 +80,7 @@ static const build_t BUILDS[] = {
       {{0x09b3b5, 0}, {0x09b486, 0}, {0x09b556, 0}, {0x09b5ec, 0}, {0x09d556, 1}, {0x09d56d, 2}, {0x09d6d5, 3}, {0x09d6e6, 4}},
       {{0x077855, 5}, {0x4ea63a, 6}} },
     { "Epic Games, March 2026",
-      0x7c53e0, 0x78af90, 0x56b740, 0x56c0c0, 0x56c160, 0xdebde8, 0x59b140, 0x77a5a0, 0x9e7168, 0x149ef90, 0xb40ae0, 0xdebf18, 0x1309f20, 0x5a4c80, 0x14cfe78, 0x14d1160, 0xe7dd48, 0x57c4c0,
+      0x7c53e0, 0x78af90, 0x56b740, 0x56c0c0, 0x56c160, 0xdebde8, 0x59b140, 0x77a5a0, 0x9e7168, 0x149ef90, 0xb40ae0, 0xdebf18, 0x1309f20, 0x5a4c80, 0x14cfe78, 0x14d1160, 0xe7dd48, 0x57c4c0, 0x4c7b50, 0x4c9540, 0x4cb6f0, 0x4ca300, 0x54710b, 0xed3a3c, 0x14d1520,
       {
         {0x7c53e0, "48895c24104c894c24204c8944241855", "BindFunc entry"},
         {0x5731c7, "e8c47d2100", "call Variant::Clear"},
@@ -83,6 +97,13 @@ static const build_t BUILDS[] = {
         {0x2d66b4, "488b0dbd971f01", "AmHost: Networking service"},
         {0x2d66be, "ff90b8000000", "AmHost: vtable call"},
         {0x57c4c0, "48895c2418894c2408574883ec608bf9", "DoLoad entry"},
+        {0x4c7b50, "48895c2410894c24085556574154415541564157", "DoShockSaveGame entry"},
+        {0x4c9540, "48895c24084889742410574883ec20488bda8bf1", "menu save entry"},
+        {0x4cb6f0, "89542410534881ec70020000", "autosave description entry"},
+        {0x4ca300, "48895c24085556574154415541564157488dac2490f8ffff", "load game entry"},
+        {0x54710b, "33c9e8fe23dbff", "End Game: call site"},
+        {0x07e3e6, "803d4f56e50000", "frame loop: autosave flag"},
+        {0x4c9ead, "488b056c76000183782407", "quicksave: game mode check"},
         {0x09af95, "209f3001", "table read: upgrade cost (1)"},
         {0x09b066, "209f3001", "table read: upgrade cost (2)"},
         {0x09b136, "209f3001", "table read: upgrade cost (3)"},

@@ -2,11 +2,20 @@
 //
 //  Custom Difficulty - script part  (custom_difficulty.nut)
 //
-//  Only used by the co-op option "Stay dead until revived". The native part (custom_difficulty.dll)
-//  holds back the game's own respawn; this script decides when to let it through and lets the dead
-//  player watch the rest of the team meanwhile.
+//  Two jobs.
 //
-//  Rules:
+//  1. Iron Man / Hardcore (single player and co-op). Once a second this script tells the DLL whether
+//     the player is alive and has been out of danger for a while. The DLL keeps the clock and asks the
+//     game for an autosave when both are true and something happened since the last one: a fight, an
+//     objective, or a change of the player's inventory. There is no timer. In co-op only the host's game saves.
+//     Hardcore in co-op: when the whole team is dead the host's DLL deletes the session's saves and the
+//     game ends for everyone (see GameOver below). Hardcore in single player is handled by the DLL alone.
+//
+//  2. The co-op option "Stay dead until revived". The native part (custom_difficulty.dll) holds back
+//     the game's own respawn; this script decides when to let it through and lets the dead player
+//     watch the rest of the team meanwhile.
+//
+//  Rules of "stay dead":
 //    * A player who dies on a deck with an active reconstruction machine (and can pay, if it costs)
 //      is rebuilt as usual. That part never reaches this script.
 //    * Otherwise the player stays dead and spectates a living teammate in third person: the mouse
@@ -32,7 +41,7 @@
 //
 //============================================================================================================
 
-print("[CDiff] custom_difficulty.nut 0.0.5-dev3 loading");
+print("[CDiff] custom_difficulty.nut 0.0.5-dev4 loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the
@@ -245,6 +254,15 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 		m_over = false;
 		m_overWait = 0.0;
 		m_overLoad = false;
+		m_overHard = false;    // Hardcore: the game ends instead of loading the last save
+		m_ironTick = 0.0;      // seconds since the last report to the DLL
+		m_ironHp = -1;         // health last frame
+		m_ironCalm = 0.0;      // seconds since the last fight or health loss (starts again on every map)
+		m_ironFightTick = 0.0; // the fight check runs four times a second
+		m_ironInFight = false; // an enemy was attacking a player at the last check
+		m_ironErr = false;     // a failure of the report was logged
+		m_ironHurt = false;    // there was a fight (or health was lost) since the last report
+		m_ironInv = null;      // inventory mark at the last report
 
 		function Init()
 		{
@@ -281,9 +299,109 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			}
 		}
 
+		// Is an enemy fighting a player right now? The engine keeps an "AIAttack" link from every creature,
+		// turret or robot to the thing it is attacking. In co-op the host checks every player, since only
+		// the host's game saves. false also when the link kind cannot be read (logged once).
+		function InFight(me)
+		{
+			try {
+				local kind = LinkTools.LinkKindNamed("AIAttack");
+				if (Link.AnyExist(kind, 0, me)) return true;
+				if (Networking.IsMultiplayer()) {
+					local p = Networking.FirstPlayer();
+					local guard = 0;
+					while (p && guard < 16) {
+						if (p != me && Link.AnyExist(kind, 0, p)) return true;
+						p = Networking.NextPlayer();
+						guard++;
+					}
+				}
+			} catch (e) {
+				if (!("aiattack" in m_seen)) {
+					m_seen["aiattack"] <- true;
+					CDiff.Log("could not read the AIAttack links (" + e + ") - fights are judged by health loss only");
+				}
+			}
+			return false;
+		}
+
+		// Iron Man / Hardcore: report this player's state to the DLL once a second. The DLL decides when
+		// an autosave is due; it only asks for one while the player is alive, out of a fight (no enemy
+		// has been attacking a player, and no health was lost, for 10 seconds), and not on one of the two
+		// training maps.
+		function IronUpdate(dt)
+		{
+			local step = (dt > 0.1) ? 0.1 : dt;
+			local me = 0;
+			try { me = ND.g_PlayerCore.GetPlayer(); } catch (e) {}
+			if (!me) return;
+			local hp = 0;
+			try { hp = Property.Get(me, "HitPoints"); } catch (e) {}
+			// Health loss still counts: it also covers radiation, toxins and falls.
+			local fight = false;
+			if (m_ironHp >= 0 && hp < m_ironHp) fight = true;
+			m_ironFightTick += step;
+			if (m_ironFightTick >= 0.25) {
+				m_ironFightTick = 0.0;
+				m_ironInFight = InFight(me);
+				if (m_ironInFight && !("fight" in m_seen)) {
+					m_seen["fight"] <- true;
+					CDiff.Log("first fight seen through the AIAttack links");
+				}
+			}
+			if (m_ironInFight) fight = true;
+			if (fight) { m_ironCalm = 0.0; m_ironHurt = true; }
+			else m_ironCalm += step;
+			m_ironHp = hp;
+			m_ironTick += step;
+			if (m_ironTick < 1.0) return;
+			m_ironTick = 0.0;
+			local bits = 0;
+			if (hp > 0 && !m_dead && !m_over) bits = bits | 1;
+			if (m_ironCalm >= 10.0) bits = bits | 2;
+			local map = CDiff.MapName();
+			if (map.find("earth") == null && map.find("station") == null) bits = bits | 4;
+			if (m_ironHurt) bits = bits | 8;
+			m_ironHurt = false;
+			// Picked up, used or spent something? One number for everything the player carries.
+			local inv = InventoryMark(me);
+			if (inv != null) {
+				if (m_ironInv != null && inv != m_ironInv) bits = bits | 16;
+				m_ironInv = inv;
+			}
+			CDiff.Dll("ironme_" + me);   // lets the DLL ask the game whether this player is dying
+			local r = CDiff.Dll("ironst_" + bits);
+			if (r & 1) {
+				local what = (CDiff.Dll("iron") == 2) ? "Hardcore" : "Iron Man";
+				try { ShockGame.AddText(what + ": you cannot save. The game autosaves for you.", me, 6000); } catch (e) {}
+			}
+		}
+
+		// A number that changes whenever the player's inventory does: every carried item and how many of
+		// it (nanites and cyber modules are items too). null if it cannot be read.
+		function InventoryMark(me)
+		{
+			try {
+				local mark = 0;
+				foreach (l in Link.GetAll(LinkTools.LinkKindNamed("Contains"), me, 0)) {
+					local it = sLink(l).To();
+					local n = 1;
+					try { n = Property.Get(it, "StackCount").tointeger(); } catch (e) {}
+					mark = (mark * 31 + it * 7 + n) & 0x3fffffff;
+				}
+				return mark;
+			} catch (e) {
+				return null;
+			}
+		}
+
 		function Update(dt)
 		{
 			if (m_deadPlayers == null) return;   // Init has not run yet
+			try { IronUpdate(dt); } catch (e) {
+				if (!m_ironErr) CDiff.Log("iron update failed: " + e);
+				m_ironErr = true;
+			}
 			if (!Networking.IsMultiplayer()) return;
 			if (!CDiff.Dll("ping")) return;   // no DLL, nothing to do
 			if (m_over) { OverUpdate(dt); return; }
@@ -733,7 +851,7 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			if (living.len() == 0) {
 				if (m_allDead < 0) m_allDead = 0.0;
 				m_allDead += dt;
-				DrawBanner("Everyone is dead.", "Loading the last save...");
+				DrawBanner("Everyone is dead.", (CDiff.Dll("iron") == 2) ? "Hardcore: the game is over." : "Loading the last save...");
 				if (m_allDead > 4.0) GameOver();
 				return;
 			}
@@ -835,6 +953,14 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			m_over = true;
 			m_overWait = 0.0;
 			m_overLoad = false;
+			if (CDiff.Dll("iron") == 2) {
+				// Hardcore: nothing is loaded. The host's DLL deletes the session's saves; every machine
+				// shows the banner for a few seconds and then ends the game.
+				m_overHard = true;
+				if (CDiff.Dll("host")) CDiff.Dll("wipe");
+				CDiff.Log("everyone is dead - Hardcore: the session's saves are deleted and the game ends");
+				return;
+			}
 			if (CDiff.Dll("host")) {
 				local slot = CDiff.Dll("lastslot");
 				if (slot) {
@@ -859,6 +985,15 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 		// Runs every frame once the game is over, until a load replaces this script.
 		function OverUpdate(dt)
 		{
+			if (m_overHard) {
+				DrawBanner("Everyone is dead.", "Hardcore: the game is over. Its saves were deleted.");
+				m_overWait += (dt > 0.1) ? 0.1 : dt;
+				if (m_overWait > 6.0) {
+					m_overHard = false;
+					EndForGood();
+				}
+				return;
+			}
 			if (!m_overLoad) return;
 			DrawBanner("Everyone is dead.", "Loading the last save...");
 			m_overWait += (dt > 0.1) ? 0.1 : dt;

@@ -1,7 +1,8 @@
 # Custom Difficulty for System Shock 2: 25th Anniversary Remaster
 
 Adds a **Custom Difficulty** screen to the game's own menus, with a slider for each number the
-difficulty level controls.
+difficulty level controls, and two save rules: **Iron Man** (autosaves only) and **Hardcore**
+(Iron Man, and the save is deleted when you die for good).
 
 > **Status: 0.0.4, lightly tested.** The menus have been used in the game on Steam under Proton,
 > and co-op was played in two copies of the game on one PC: the lobby setting, the presets, the
@@ -9,6 +10,10 @@ difficulty level controls.
 > after a load all worked. Not yet seen: everyone dying and the last save loading, changing deck
 > with a dead player, and play between two real machines. Expect bugs. To back out, disable it in
 > the Mods menu.
+>
+> **Iron Man and Hardcore (0.0.5-dev4) have not been played yet.** They were written against the
+> game's code and pass the offline checks on both builds, nothing more. Back up your saves before
+> trying Hardcore.
 >
 > Built for the **Steam and Epic Games builds of March 2026**; the log says which one it found. The
 > Epic build has only been checked offline against its exe, never played. On any other build the
@@ -51,7 +56,8 @@ counted as.
 - **New Game:** a **Custom Difficulty** button sits above Campaign. The four difficulty tabs work
   as before.
 - **Options > Game:** the Difficulty selector is replaced by a **Difficulty** line that shows the
-  current name and opens the same screen. You can change the settings during a single-player game.
+  current name and opens the same screen. You can change the sliders during a single-player game
+  (not [Iron Man or Hardcore](#iron-man-and-hardcore), which are fixed when the game starts).
 - **Co-op:** the host's lobby for a new session has a **Difficulty** button. See
   [Co-op](#co-op).
 - **The screen:** a row of buttons for every standard difficulty, including Multiplayer, and seven
@@ -79,6 +85,66 @@ The first five can't be 0 because the game reads 0 there as "not set" and falls 
 
 These seven numbers are everything in the game's difficulty table. The values shown are read from
 the game, so a mod that changes the table changes the presets too.
+
+## Iron Man and Hardcore
+
+Under **Saving** in the Custom Difficulty screen. Chosen for a new game (in co-op: by the host in
+the lobby) and fixed for that whole game: once it is running, the screen only shows the choice.
+
+- **Iron Man.** You cannot save. The Save Game entry and the quick save hint are gone from the
+  pause menu, and the quick save key, the gamepad shortcut and the console's save commands are
+  refused with a message. The game keeps **one autosave** for you. In single player it has a slot of
+  its own: the first empty numbered slot when the game's first save is made, and that same slot
+  from then on. The stock Auto Save and Quick Save slots are left alone. In the Load menu the
+  save reads like "Medical (Iron Man)" or "Medical (Hardcore)".
+- **Hardcore.** Iron Man, and that autosave is **deleted when you die for good**: in single player,
+  when you die without being reconstructed (no active machine on the deck, or not enough nanites).
+  Dying and being reconstructed changes nothing.
+- **The name** gets the rule added: "Easy (Custom) (Hardcore)", "Normal (Iron Man)".
+
+**When the autosave is made.** The game itself only autosaves at one moment: when you travel to
+another map (a deck, or another part of a deck). That can be an hour or more apart, so the mod adds
+more. These three only happen while you are alive, out of a fight and past the two training maps,
+and never less than 30 seconds after the previous one. "Out of a fight" means that for 10 seconds
+no enemy has been attacking you (the game's own record of what each creature, robot and turret is
+attacking; in co-op, attacking any player) and you have not lost health, which also covers
+radiation, toxins and falls.
+
+- **After a fight:** the first quiet moment after an enemy attacked you is saved, whether or not
+  it hurt you.
+- **After an objective changes** (a new one, or one completed).
+- **After your inventory changes:** you picked something up, used it, or spent nanites or cyber
+  modules (which covers hacking, repairing, modifying, buying and upgrading).
+
+There is no timer. If none of these happened, there is nothing a save would keep.
+- **When you choose End Game** in the pause menu, which reads **Save and End Game** in these games.
+  Not when you are dead.
+
+Closing the game any other way (Alt+F4, a crash) loses what happened since the last autosave,
+which is little: at most the last fight or pick-up that was still waiting for a quiet moment.
+
+**Things to know**
+
+- Each single-player Iron Man game has its own numbered slot, so several can exist side by side
+  and a normal game never overwrites one. If all 15 numbered slots are taken, the game falls back
+  to the shared Auto Save slot (the log says so). Co-op keeps using the session's autosave file.
+- Loading is not restricted. Loading the autosave takes you back to it, as in the stock game. The quick
+  load key loads the game's own save (single player).
+- Hardcore, single player: loading a save or ending the game from the pause menu while you are
+  dying with no reconstruction coming deletes the save first, the same as waiting for the death to
+  finish.
+- Hardcore deletes only the save slot the game was loaded from or last saved to. A new Hardcore
+  game that dies before its first autosave deletes nothing.
+- Killing the game's process in the seconds between dying and the game ending keeps the save. The
+  mod does not try to stop that.
+- A save made in Iron Man or Hardcore stays that way for as long as this mod is installed and in
+  the Mods menu's list. Without the mod the game does not know the rule.
+
+**Co-op.** Only the host's game saves, so the rule is the host's: the session keeps its one
+autosave (when the team travels, after fights, objectives and the host's inventory changes once the host is out of danger, when the host
+ends the game). Hardcore needs a death that is final, so it turns on
+[Stay dead until revived](#stay-dead-until-revived); when the whole team is dead, the host's mod
+deletes every save of the session and the game ends for everyone instead of loading the last save.
 
 ## What a custom difficulty counts as
 
@@ -192,6 +258,13 @@ The two talk through `Quest.Get("CDX_...")`, which the DLL answers locally.
   Those ten reads are pointed at a copy inside the mod. The game always reads its "Difficulty"
   setting just before using the table; the mod hooks that read and refreshes its copy first, with
   the save's custom values or, when the save has none, with the game's own table.
+- **Iron Man and Hardcore.** Every save the game writes goes through one function. The mod hooks
+  it and, in an Iron Man game, lets only the autosave through; in single player it sends that save to the game's own
+  numbered slot and adds the rule to its description. The timed autosave sets the
+  same flag the game sets after a map change, so the game makes the save itself on its next frame.
+  The pause menu's End Game is pointed at a function that saves first. The rule is the campaign
+  variable `CDiffIron` (1 Iron Man, 2 Hardcore), written when the game starts. Hardcore deletes
+  the game's `save-<n>.sav` (co-op: `mpses<n>-*.sav`) in the game's save folder.
 - **Menus.** The menus are RmlUi pages bound to a fixed list of variables in the exe. The mod hooks
   the function that registers those variables and adds its own, then hooks the menu file loader to
   supply the Custom Difficulty page and to add the links to the New Game and Options pages as they
@@ -205,9 +278,9 @@ The two talk through `Quest.Get("CDX_...")`, which the DLL answers locally.
 ```
 x86_64-w64-mingw32-gcc -O1 -o cdtest.exe tools/cdtest.c
 wine cdtest.exe 'Z:\path\to\SystemShock2Remastered.exe' 'Z:\path\to\dist\mods\custom_difficulty.dll' \
-     new_game.rml options.rml multi_create_lobby.rml outdir
+     new_game.rml options.rml multi_create_lobby.rml sim.rml outdir
 ```
 
-The three `.rml` files come from the `menu` folder inside the game's `base.kpf` (a zip).
+The four `.rml` files come from the `menu` folder inside the game's `base.kpf` (a zip).
 
 Not affiliated with Nightdive Studios. Use at your own risk.

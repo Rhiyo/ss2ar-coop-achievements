@@ -1,5 +1,5 @@
 /* Offline test for custom_difficulty.dll (run under Wine or Windows):
- *   cdtest.exe <SystemShock2Remastered.exe> <custom_difficulty.dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <out dir>
+ *   cdtest.exe <SystemShock2Remastered.exe> <custom_difficulty.dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <sim.rml> <out dir>
  * Maps the game exe as an image (no code runs) and checks that every address the mod uses
  * holds the expected bytes, tests the difficulty classification, and applies the menu
  * edits to the game's own menu files, writing the results to <out dir>. */
@@ -29,7 +29,7 @@ static char *slurp(const char *path, size_t *n)
 
 int main(int argc, char **argv)
 {
-    if (argc < 7) { printf("usage: cdtest <game exe> <dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <out dir>\n"); return 2; }
+    if (argc < 8) { printf("usage: cdtest <game exe> <dll> <new_game.rml> <options.rml> <multi_create_lobby.rml> <sim.rml> <out dir>\n"); return 2; }
     int fails = 0;
     HMODULE game = LoadLibraryExA(argv[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
     if (!game) { printf("FAIL: cannot map game exe (%lu)\n", GetLastError()); return 1; }
@@ -42,8 +42,8 @@ int main(int argc, char **argv)
     if (!st || !patch || !classify) { printf("FAIL: test exports missing\n"); return 1; }
 
     int r = st(game, "cdtest.log");
-    if (r == 3) printf("ok:   all byte checks pass and the menu file interface was found\n");
-    else { printf("FAIL: cd_selftest returned %d (1=byte checks, 2=file interface); see cdtest.log\n", r); fails++; }
+    if (r == 7) printf("ok:   all byte checks pass and the menu file interface was found\n");
+    else { printf("FAIL: cd_selftest returned %d (1=byte checks, 2=file interface, 4=quick save commands); see cdtest.log\n", r); fails++; }
 
     /* cost, hp, hp/END, psi, psi/PSI, loot, replicator, reconstruction -> tier + 10*exact */
     static const struct { float v[8]; int want; const char *what; } C[] = {
@@ -68,15 +68,15 @@ int main(int argc, char **argv)
         else { printf("FAIL: %s: got %d, want %d\n", C[i].what, got, C[i].want); fails++; }
     }
 
-    static const char *names[3] = {"new_game.rml", "options.rml", "multi_create_lobby.rml"};
-    for (int k = 0; k < 3; k++) {
+    static const char *names[4] = {"new_game.rml", "options.rml", "multi_create_lobby.rml", "sim.rml"};
+    for (int k = 0; k < 4; k++) {
         size_t n, on;
         char *src = slurp(argv[3 + k], &n);
         if (!src) { printf("FAIL: cannot read %s\n", argv[3 + k]); fails++; continue; }
         char *out = patch(names[k], src, n, &on);
         if (on == n && memcmp(out, src, n) == 0) { printf("FAIL: %s was not edited\n", names[k]); fails++; continue; }
         char path[600];
-        snprintf(path, sizeof path, "%s\\%s", argv[6], names[k]);
+        snprintf(path, sizeof path, "%s\\%s", argv[7], names[k]);
         FILE *f = fopen(path, "wb");
         if (f) { fwrite(out, 1, on, f); fclose(f); }
         printf("ok:   %s edited (%u -> %u bytes)\n", names[k], (unsigned)n, (unsigned)on);

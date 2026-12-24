@@ -37,6 +37,10 @@
                 width: 420dp;
             }
 
+            kex_button.legend.cd_btn.cd_mid {
+                width: 280dp;
+            }
+
             div.cd_presets {
                 display: flex;
                 flex-direction: row;
@@ -114,6 +118,35 @@
                             everyone is dead, the game is over. Every player needs both the mod's
                             DLL and its "Custom Difficulty" entry enabled under Mods.</div>
                     </div>
+                    <div class="cd_heading">Saving</div>
+                    <div data-if="cd_locked == 0">
+                        <div class="cd_presets">
+                            <kex_button class="legend nav_auto cd_btn cd_mid" data-class-selected="cd_iron == 0"
+                                data-event-click="cd_iron = 0">Normal</kex_button>
+                            <kex_button class="legend nav_auto cd_btn cd_mid" data-class-selected="cd_iron == 1"
+                                data-event-click="cd_iron = 1">Iron Man</kex_button>
+                            <kex_button class="legend nav_auto cd_btn cd_mid" data-class-selected="cd_iron == 2"
+                                data-event-click="cd_iron = 2">Hardcore</kex_button>
+                        </div>
+                        <div class="cd_note" data-if="cd_mp == 0">Iron Man: you cannot save. The game keeps one
+                            autosave: when you travel to another deck, after a fight, an objective, or
+                            picking up or spending something (always once you are out of danger), and
+                            when you end the game from the pause menu. Hardcore: Iron
+                            Man, and that save is deleted when you die without being reconstructed. Set
+                            for the whole game when it starts.</div>
+                        <div class="cd_note" data-if="cd_mp == 1">Iron Man: the host cannot save. The session
+                            keeps one autosave: when the team travels to another deck, after a fight, an
+                            objective, or the host picking up or spending something (always once the
+                            host is out of danger), and when the host ends the game.
+                            Hardcore: Iron Man, and the session's saves are deleted when the whole team
+                            is dead. Hardcore turns on "Stay dead until revived".</div>
+                    </div>
+                    <div class="cd_note" data-if="cd_locked == 1">
+                        <span data-if="cd_iron == 0">Normal saving.</span>
+                        <span data-if="cd_iron == 1">Iron Man: only autosaves.</span>
+                        <span data-if="cd_iron == 2">Hardcore: only autosaves, and the save is deleted when you die
+                            without being reconstructed.</span>
+                        This was set when the game started and cannot be changed.</div>
                     <div class="cd_heading">Modify Difficulty Settings</div>
                     <label class="range">
                         Upgrade cost (cyber modules)

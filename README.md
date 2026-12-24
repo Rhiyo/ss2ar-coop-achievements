@@ -258,6 +258,10 @@ Full description: [CUSTOM_DIFFICULTY.md](CUSTOM_DIFFICULTY.md).
   achievements and level contents follow that level. Impossible (Custom) still qualifies for Deus Ex
   Machina, in co-op too when Co-op Achievements is installed (see
   [Deus Ex Machina in co-op](#deus-ex-machina-in-co-op)).
+- **Iron Man and Hardcore** (0.0.5-dev4, not yet played): Iron Man removes saving and keeps one
+  autosave (on map changes, after fights, objectives and inventory changes, and when you end the
+  game); Hardcore also deletes that save when you die for good. The name shows it, for example
+  "Easy (Custom) (Hardcore)".
 - **Co-op:** the host sets the difficulty in the lobby of a new session. It is stored in the save,
   so a loaded session keeps what it was started with.
 - **Stay dead until revived** (co-op): a player who dies without an active reconstruction machine,
