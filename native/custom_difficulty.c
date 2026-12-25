@@ -48,7 +48,7 @@
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.5-dev4"
+#define CD_VERSION "0.0.5-dev5"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))
@@ -213,7 +213,10 @@ static int g_vars_bound;    /* our variables exist in the menu's data model */
  * and is only used when the host starts a new co-op game. */
 static float g_mp_cur[NPARAM];
 static int g_mp_on;   /* the host chose something other than the Multiplayer values */
-static int g_ctx_mp;  /* the dialog that is open was opened from the co-op lobby */
+static int g_ctx_mp;  /* the dialog that is open: 0 single player, 1 from the co-op lobby, 2 the host's in a running co-op game */
+static int g_run_dirty;   /* ctx 2: a change is waiting to be written into the game */
+static DWORD g_run_tick;  /* ...when it was made */
+static int g_dead_count;  /* host: players held dead right now, told by the script part */
 static int g_mp_death; /* lobby choice: 1 = dead players stay dead until revived */
 
 /* Iron Man (only autosaves) and Hardcore (Iron Man, and the save is deleted on a final death). */
@@ -224,6 +227,11 @@ static int g_in_game;   /* the pause menu was opened more recently than the main
 #define SLOT_NONE (-100)
 static int g_run_slot = SLOT_NONE; /* save slot the game being played was loaded from or last saved to */
 static int g_iron_clock;  /* ms of play since the last save (counted by the script part's reports) */
+/* What kind of game is being played: 0 not known yet, 1 single player, 2 co-op. Settled while the game
+ * runs, and co-op never turns back into single player: when a co-op game ends, the game's own
+ * difficulty stops reading as Multiplayer before the players have finished dying, and the
+ * single-player rules (which delete and pick single-player save files) must not run then. */
+static int g_run_kind;
 static int g_iron_live = -1; /* what the running game uses, as last seen by the script part's report */
 static int g_st_seen;     /* the script part has reported the player's state for this game */
 static int g_st_alive;    /* ...the player is alive */
@@ -231,6 +239,12 @@ static int g_iron_msg;    /* bit 0: a manual save was refused and the player has
 /* Something worth keeping happened since the last save: 1 a fight (an enemy attacked a player),
  * 2 an objective changed, 4 the player picked up, used or spent something. */
 static int g_iron_due;
+/* Which of those make an autosave: the player's tick boxes. One set for normal games ([0], none
+ * ticked at first, which is the stock game) and one for Iron Man and Hardcore ([1], all ticked at
+ * first, since those games have no other saves). Changeable at any time, also during a game. */
+#define AS_ALL 7
+static int g_as[2] = {0, AS_ALL};
+static const char *const AS_NAME[3] = {"after a fight", "when an objective changes", "when the inventory changes"};
 #define IRON_MIN_GAP_MS (30 * 1000) /* never two autosaves closer together than this */
 static const char *const IRON_NAME[3] = {"off", "Iron Man", "Hardcore"};
 
@@ -321,7 +335,8 @@ static void save_cfg(void)
 {
     if (!g_cfg_path[0]) return;
     char buf[640];
-    int n = snprintf(buf, sizeof buf, "custom=%d\r\niron=%d\r\n", g_on, g_iron);
+    int n = snprintf(buf, sizeof buf, "custom=%d\r\niron=%d\r\nautosave=%d\r\nautosave_iron=%d\r\n",
+                     g_on, g_iron, g_as[0], g_as[1]);
     if (g_have_last)
         for (int p = 0; p < NPARAM; p++)
             n += snprintf(buf + n, sizeof buf - n, "%s=%d\r\n", P_CFG[p], (int)(g_last[p] * 100.0f + 0.5f));
@@ -353,6 +368,8 @@ static void load_cfg(void)
         int v = atoi(eq + 1);
         if (!strcmp(line, "custom")) on = v != 0;
         if (!strcmp(line, "iron") && v >= 0 && v <= 2) g_iron = v;
+        if (!strcmp(line, "autosave") && v >= 0 && v <= AS_ALL) g_as[0] = v;
+        if (!strcmp(line, "autosave_iron") && v >= 0 && v <= AS_ALL) g_as[1] = v;
         for (int p = 0; p < NPARAM; p++)
             if (!strcmp(line, P_CFG[p])) {
                 g_cur[p] = tidy(p, (float)v / 100.0f);
@@ -465,14 +482,20 @@ static void host_rebroadcast(void *q)
     if (g_q_exists(q, "CDiffDeath")) g_q_set(q, "CDiffDeath", g_q_get(q, "CDiffDeath"));
     if (g_q_exists(q, "CDiffImpossible")) g_q_set(q, "CDiffImpossible", g_q_get(q, "CDiffImpossible"));
     if (g_q_exists(q, "CDiffIron")) g_q_set(q, "CDiffIron", g_q_get(q, "CDiffIron"));
+    if (g_q_exists(q, "CDiffChg")) g_q_set(q, "CDiffChg", g_q_get(q, "CDiffChg"));
 }
 
 static int mp_tier(void);
 static void mp_fix_iron(void);
+static void mp_name(char *out, size_t n);
+static void name_add_iron(char *out, size_t n, int iron);
+static void run_touch(void);
+static int run_read(float *v, int *on, int *death);
+static int run_code(const float *v, int on, int death);
 
 /* Host, new co-op game: write the lobby's choice into the campaign.
- * "CDiffImpossible" = 1 records that this session counts as Impossible from its first moment (the
- * settings can't change during a co-op game). Co-op Achievements awards Deus Ex Machina at the
+ * "CDiffImpossible" = 1 records that this session has counted as Impossible from its first moment
+ * (run_apply clears it for good when the host goes below that during the game). Co-op Achievements awards Deus Ex Machina at the
  * ending when it finds it, since the game's own check needs difficulty 4 and co-op is always 5. */
 static void host_stamp(void *q, const char *when)
 {
@@ -687,7 +710,7 @@ static int hook_q_set(void *self, const char *name, int value)
     int changed = is_objective(name) && (!g_q_exists(self, name) || g_q_get(self, name) != value);
     int r = g_q_set(self, name, value);
     if (!cd_live()) return r;
-    if (changed) g_iron_due |= 2; /* Iron Man: worth an autosave once the player is out of danger */
+    if (changed) g_iron_due |= 2; /* may be worth an autosave once the player is out of danger */
     if (name && value == 5 && (name[0] | 0x20) == 'd' && ieq(name, "Difficulty")) {
         co_op_difficulty_set(self, "set");
         g_sync_state = -2;
@@ -720,6 +743,7 @@ static int hook_q_create(void *self, const char *name, int value, int type)
         /* Co-op. Only the host decides; what it writes is sent to the other players. */
         int r = g_q_create(self, name, value, type);
         co_op_difficulty_set(self, "created");
+        g_run_kind = 2;
         g_sync_state = -2;
         return r;
     }
@@ -741,6 +765,7 @@ static int hook_q_create(void *self, const char *name, int value, int type)
     if (g_iron || g_q_exists(self, "CDiffIron")) q_put(self, "CDiffIron", g_iron);
     if (g_iron) mlog("new game: %s", IRON_NAME[g_iron]);
     g_run_slot = SLOT_NONE; /* a new game has no save yet */
+    g_run_kind = 0;
     g_iron_due = 0;
     g_iron_clock = 0;
     g_st_seen = 0;
@@ -841,6 +866,13 @@ static int game_get_difficulty(void);
  * ---------------------------------------------------------------------------------- */
 static void dirty_all(void);
 
+/* Co-op game? See g_run_kind. */
+static int run_is_coop(void)
+{
+    if (game_get_difficulty() == 5) g_run_kind = 2;
+    return g_run_kind == 2;
+}
+
 /* What the game being played uses. Read from its campaign variables every time, so a load or
  * a new game can never leave an old answer behind. */
 static int iron_now(void)
@@ -867,6 +899,7 @@ typedef intptr_t (*do_save_fn)(int slot, const char *desc);
 static do_save_fn g_do_save;
 
 static int save_folder(WCHAR *path);
+static void run_flush(void);
 static void save_prefix(WCHAR *out, int max);
 
 /* The numbered slots the Save and Load menus always list in single player (they list 17 rows:
@@ -906,6 +939,7 @@ static const char *iron_desc(const char *desc, int iron, char *out /* 80 */)
 
 static intptr_t hook_do_save(int slot, const char *desc)
 {
+    if (cd_live()) run_flush(); /* a change the host has just made belongs in this save */
     int iron = iron_now();
     char tagged[80];
     if (iron && slot != -1) {
@@ -915,7 +949,7 @@ static intptr_t hook_do_save(int slot, const char *desc)
     }
     if (iron) {
         /* co-op keeps the session's own autosave file; single player gets a slot of its own */
-        if (game_get_difficulty() != 5) slot = iron_slot();
+        if (!run_is_coop()) slot = iron_slot();
         desc = iron_desc(desc, iron, tagged);
     }
     intptr_t r = g_do_save(slot, desc);
@@ -941,7 +975,7 @@ static int hardcore_wipe(int coop);
  * is dying and no reconstruction is coming, the save goes now. */
 static void hardcore_dying_wipe(const char *doing)
 {
-    if (!cd_live() || iron_now() != IRON_HARDCORE || game_get_difficulty() == 5) return;
+    if (!cd_live() || iron_now() != IRON_HARDCORE || run_is_coop()) return;
     if (!g_me_obj || !player_dying(g_me_obj) || pay_respawn_obj(g_me_obj)) return;
     mlog("Hardcore: %s while dying for good", doing);
     hardcore_wipe(0);
@@ -954,7 +988,7 @@ static intptr_t hook_load_game(int slot)
         hardcore_dying_wipe("loading a save");
         /* The quick load key asks for the stock Quick Save slot, which an Iron Man game never
          * writes: give it the game's own save instead. */
-        if (slot == -2 && g_run_slot >= 0 && iron_now() && game_get_difficulty() != 5) {
+        if (slot == -2 && g_run_slot >= 0 && iron_now() && !run_is_coop()) {
             mlog("%s: quick load takes the game's own save (slot %d)", IRON_NAME[iron_now()], g_run_slot);
             slot = g_run_slot;
         }
@@ -964,7 +998,9 @@ static intptr_t hook_load_game(int slot)
         g_iron_clock = 0;
         g_st_seen = 0;
     }
-    return g_load_game(slot);
+    intptr_t r = g_load_game(slot);
+    g_run_kind = 0; /* the loaded game says what it is once it runs */
+    return r;
 }
 
 /* The pause menu's End Game. In an Iron Man game the player would lose everything since the
@@ -994,7 +1030,8 @@ static int request_autosave(void)
 {
     if (!game_can_save()) return 0;
     *(uint8_t *)RVA(RVA_AUTOSAVE_FLAG) = 1;
-    mlog("%s: autosave requested (%s%s%s)", IRON_NAME[iron_now()], g_iron_due & 1 ? "fight over " : "",
+    int iron = iron_now();
+    mlog("%s: autosave requested (%s%s%s)", iron ? IRON_NAME[iron] : "normal game", g_iron_due & 1 ? "fight over " : "",
          g_iron_due & 2 ? "objective changed " : "", g_iron_due & 4 ? "inventory changed" : "");
     g_iron_clock = 0;
     g_iron_due = 0;
@@ -1056,6 +1093,7 @@ static int hardcore_wipe(int coop)
     save_prefix(prefix, 60);
     int n = 0;
     if (!coop) {
+        if (g_run_kind != 1) { mlog("Hardcore: not known to be a single-player game - nothing deleted"); return 0; }
         if (g_run_slot == SLOT_NONE) { mlog("Hardcore: this game has no save yet - nothing to delete"); return 0; }
         if (g_run_slot == -1) _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-quick.sav", dir, prefix);
         else if (g_run_slot == -2) _snwprintf(path, MAX_PATH + 259, L"%ls%lssave-quick2.sav", dir, prefix);
@@ -1086,10 +1124,18 @@ static int hardcore_wipe(int coop)
     return n;
 }
 
+/* What asks for an autosave now: the ticked events (1, 2, 4) that have happened, or 0 while the
+ * player is not alive and out of a fight on a map worth saving, or the last save is too recent. */
+static int autosave_reasons(int iron, int due, int clock, int bits)
+{
+    if ((bits & 7) != 7 || clock < IRON_MIN_GAP_MS) return 0;
+    return due & g_as[iron != IRON_OFF];
+}
+
 /* The script part reports once a second while a game runs. bits: 1 this player is alive, 2 no
  * fight for a while (no enemy attacking, no health lost), 4 this is a map worth saving on, 8 there
  * was a fight since the last report, 16 the player's inventory changed since the last report. An autosave is asked for
- * when the first three are set, something happened since the last save (g_iron_due) and the last
+ * when the first three are set, something ticked happened since the last save (g_iron_due) and the last
  * save is at least 30 seconds old. Returns bits for the script:
  * 1 tell the player a manual save was refused. */
 static int iron_report(int bits)
@@ -1101,6 +1147,7 @@ static int iron_report(int bits)
     if (step > 2000) step = 2000; /* a pause, a load, the menu */
     g_st_seen = 1;
     g_st_alive = bits & 1;
+    if (!run_is_coop()) g_run_kind = 1;
     int iron = iron_now();
     if (iron != g_iron_live) {
         if (iron || g_iron_live > 0) mlog("game: %s", iron ? IRON_NAME[iron] : "normal saving");
@@ -1110,14 +1157,16 @@ static int iron_report(int bits)
         g_iron_live = iron;
     }
     int out = 0;
-    if (!iron) { g_iron_msg = 0; g_iron_clock = 0; g_iron_due = 0; return 0; }
+    if (g_run_dirty && now - g_run_tick >= 1000) run_flush();
+    if (!iron) g_iron_msg = 0;
     if (bits & 8) g_iron_due |= 1;
     if (bits & 16) g_iron_due |= 4;
     if (g_iron_msg & 1) { g_iron_msg &= ~1; out |= 1; }
     g_iron_clock += (int)step;
-    int coop = game_get_difficulty() == 5;
-    if (g_iron_due && g_iron_clock >= IRON_MIN_GAP_MS && (bits & 7) == 7 && (!coop || am_host()))
-        request_autosave();
+    int coop = run_is_coop();
+    /* an event that is not ticked is forgotten, so ticking it later does not save for an old one */
+    g_iron_due &= g_as[iron != IRON_OFF];
+    if (autosave_reasons(iron, g_iron_due, g_iron_clock, bits) && (!coop || am_host())) request_autosave();
     return out;
 }
 
@@ -1332,7 +1381,7 @@ static intptr_t hook_finish_dying(void *ps, void *a, void *b, void *c)
     if (!staydead_active()) {
         g_holding = 0;
         /* Single player: without "PayRespawn" this call ends the game. */
-        if (cd_live() && game_get_difficulty() != 5 && iron_now() == IRON_HARDCORE && !pay_respawn_set(ps)) {
+        if (cd_live() && !run_is_coop() && iron_now() == IRON_HARDCORE && !pay_respawn_set(ps)) {
             mlog("Hardcore: the player died for good");
             hardcore_wipe(0);
         }
@@ -1598,6 +1647,18 @@ static int script_call(const char *what)
     }
     if (!strcmp(what, "iron")) return iron_now();
     if (!strncmp(what, "ironst_", 7)) return iron_report(atoi(what + 7));
+    if (!strncmp(what, "deadn_", 6)) { g_dead_count = atoi(what + 6); return 1; }
+    if (!strcmp(what, "diffchg")) { /* how often the host has changed this co-op game's difficulty */
+        void *q = quest_iface();
+        int n = q && g_q_exists(q, "CDiffChg") ? g_q_get(q, "CDiffChg") : 0;
+        if (q) quest_release(q);
+        return n;
+    }
+    if (!strcmp(what, "diffcode")) {
+        float v[NPARAM];
+        int on = 0, death = 0;
+        return run_read(v, &on, &death) ? run_code(v, on, death) : 5;
+    }
     if (!strncmp(what, "ironme_", 7)) { g_me_obj = atoi(what + 7); return 1; }
     if (!strcmp(what, "wipe")) {
         /* Co-op, everyone is dead: the host deletes the session's saves. */
@@ -1803,12 +1864,132 @@ static int current_preset(void)
     return find_exact(g_cur) == 5 ? 5 : 0;
 }
 
+/* ---- the host changes the difficulty of a running co-op game (g_ctx_mp == 2) ----
+ * The page edits the same selection as the lobby's, filled from the running game when it opens;
+ * the lobby's own selection is put aside and comes back with the next lobby. A change is written
+ * into the campaign variables a second after the last one (a dragged slider makes dozens), and the
+ * engine sends those to the other players. "CDiffChg" counts the changes: it is written last, and
+ * every machine's script part tells its player when it goes up. */
+static struct { int held, on, death, iron; float v[NPARAM]; } g_lobby_sel;
+
+static void lobby_sel_restore(void)
+{
+    if (!g_lobby_sel.held) return;
+    g_lobby_sel.held = 0;
+    g_mp_on = g_lobby_sel.on;
+    g_mp_death = g_lobby_sel.death;
+    g_mp_iron = g_lobby_sel.iron;
+    memcpy(g_mp_cur, g_lobby_sel.v, sizeof g_mp_cur);
+}
+
+/* Reads a running co-op game's settings. 0 when no co-op game is running. */
+static int run_read(float *v, int *on, int *death)
+{
+    void *q = quest_iface();
+    if (!q) return 0;
+    int ok = g_q_exists(q, "Difficulty") && g_q_get(q, "Difficulty") == 5;
+    if (ok) {
+        *on = g_q_exists(q, "CDiffOn") && g_q_get(q, "CDiffOn");
+        *death = g_q_exists(q, "CDiffDeath") && g_q_get(q, "CDiffDeath") == 1;
+        for (int p = 0; p < NPARAM; p++) {
+            v[p] = preset(5, p);
+            if (*on && g_q_exists(q, P_QVAR[p])) v[p] = tidy(p, (float)g_q_get(q, P_QVAR[p]) / 100.0f);
+        }
+    }
+    quest_release(q);
+    return ok;
+}
+
+static void run_open(void)
+{
+    run_flush();
+    float v[NPARAM];
+    int on = 0, death = 0;
+    if (!am_host() || !run_read(v, &on, &death)) { g_ctx_mp = 0; return; }
+    if (!g_lobby_sel.held) {
+        g_lobby_sel.held = 1;
+        g_lobby_sel.on = g_mp_on;
+        g_lobby_sel.death = g_mp_death;
+        g_lobby_sel.iron = g_mp_iron;
+        memcpy(g_lobby_sel.v, g_mp_cur, sizeof g_mp_cur);
+    }
+    memcpy(g_mp_cur, v, sizeof g_mp_cur);
+    g_mp_on = on && find_exact(v) != 5;
+    g_mp_death = death;
+    g_mp_iron = iron_now();
+    g_ctx_mp = 2;
+}
+
+/* "Stay dead" is not switched under a player who is dead, and Hardcore needs it. */
+static int run_death_locked(void)
+{
+    return g_ctx_mp == 2 && (g_dead_count > 0 || g_mp_iron == IRON_HARDCORE);
+}
+
+static void run_touch(void)
+{
+    if (g_ctx_mp != 2) return;
+    g_run_dirty = 1;
+    g_run_tick = GetTickCount();
+}
+
+static void run_flush(void)
+{
+    if (!g_run_dirty) return;
+    g_run_dirty = 0;
+    if (!g_lobby_sel.held || !am_host()) return;
+    void *q = quest_iface();
+    if (!q) return;
+    if (g_q_exists(q, "Difficulty") && g_q_get(q, "Difficulty") == 5) {
+        if (g_mp_on) write_vars(q, 1, 5, g_mp_cur);
+        else q_put(q, "CDiffOn", 0);
+        q_put(q, "CDiffDeath", g_mp_death);
+        if (mp_tier() != 4 && g_q_exists(q, "CDiffImpossible") && g_q_get(q, "CDiffImpossible")) {
+            q_put(q, "CDiffImpossible", 0);
+            mlog("co-op game: went below Impossible - Deus Ex Machina can no longer be earned in this session");
+        }
+        q_put(q, "CDiffChg", (g_q_exists(q, "CDiffChg") ? g_q_get(q, "CDiffChg") : 0) + 1);
+        g_stamp_pending = 0; /* the lobby's choice must not be written over this */
+        g_last_rebroadcast = GetTickCount();
+        char name[64];
+        mp_name(name, sizeof name);
+        mlog("co-op game: the host changed the difficulty to %s, dead players %s", name,
+             g_mp_death ? "stay dead until revived" : "respawn on the level");
+    }
+    quest_release(q);
+}
+
+/* The running co-op game's difficulty for the script part's message: a standard difficulty 1..5,
+ * 10 + a standard difficulty for "(Custom)", 0 for plain "Custom". */
+static int run_code(const float *v, int on, int death)
+{
+    int exact = on ? find_exact(v) : 5;
+    if (exact == 5 && !death) return 5;
+    if (!death) return 0;
+    if (exact && exact != 5) return exact;
+    int tier = find_tier(v);
+    return tier ? 10 + tier : 0;
+}
+
+static void run_name(char *out, size_t n)
+{
+    float v[NPARAM];
+    int on = 0, death = 0;
+    if (g_run_dirty) { mp_name(out, n); return; }
+    if (!run_read(v, &on, &death)) { snprintf(out, n, "Multiplayer"); return; }
+    int c = run_code(v, on, death);
+    if (c >= 10) snprintf(out, n, "%s (Custom)", DIFF_NAME[c - 10]);
+    else snprintf(out, n, "%s", c == 5 ? "Multiplayer" : c ? DIFF_NAME[c] : "Custom");
+    name_add_iron(out, n, iron_now());
+}
+
 /* Co-op lobby: nothing is applied until the host starts the game. */
 static void mp_menu_change(void)
 {
     int was = g_mp_on;
     g_mp_on = find_exact(g_mp_cur) != 5;
     if (g_mp_on != was) mlog("co-op menu: %s", g_mp_on ? "custom settings" : "standard Multiplayer settings");
+    run_touch();
     dirty_all();
 }
 
@@ -1839,7 +2020,7 @@ static void menu_set_preset(int t)
     if (g_ctx_mp) {
         if (t < 1 || t > 5 || t == current_preset()) return;
         for (int k = 0; k < NPARAM; k++) g_mp_cur[k] = preset(t, k);
-        g_mp_death = t != 5;
+        if (!run_death_locked()) g_mp_death = t != 5;
         mp_fix_iron();
         mlog("co-op menu: preset %s, dead players %s", DIFF_NAME[t],
              g_mp_death ? "stay dead until revived" : "respawn on the level");
@@ -1928,13 +2109,20 @@ enum {
     V_IRON,        /* dialog: 0 normal saving, 1 Iron Man, 2 Hardcore */
     V_IRONLIVE,    /* the same for the game being played (pause menu) */
     V_LOCKED,      /* 1 while a single-player game is running: Iron Man can no longer be changed */
+    V_ASFIGHT,     /* tickboxes: autosave after a fight, */
+    V_ASOBJ,       /* when an objective changes, */
+    V_ASINV,       /* when the inventory changes (keep these three together) */
+    V_RUN,         /* 1 while the dialog is the host's in a running co-op game */
+    V_DEATHLOCK,   /* 1 while "stay dead" cannot be changed there */
+    V_RUNNAME,     /* text: the running co-op game's difficulty */
     V_ANY,         /* 1 while custom values or Iron Man / Hardcore are chosen for a new game */
     NVAR
 };
 static const char *const VAR_NAME[NVAR] = {
     "cd_cost", "cd_hp", "cd_hp_end", "cd_psi", "cd_psi_stat", "cd_loot", "cd_repl", "cd_rez",
     "cd_on", "cd_stock", "cd_preset", "cd_mp", "cd_name", "cd_mp_name", "cd_death", "cd_rez_on",
-    "cd_iron", "cd_iron_live", "cd_locked", "cd_any",
+    "cd_iron", "cd_iron_live", "cd_locked", "cd_as_fight", "cd_as_obj", "cd_as_inv",
+    "cd_run", "cd_dlock", "cd_run_name", "cd_any",
 };
 
 typedef struct { void **vtbl; intptr_t var; } fimpl_t;
@@ -1991,7 +2179,9 @@ static void get_call(fimpl_t *self, void *variant)
     if (var < NPARAM) { variant_set_float(variant, effective(var)); return; }
     switch (var) {
     case V_ON: variant_set_float(variant, (float)g_on); break;
-    case V_MP: variant_set_float(variant, (float)g_ctx_mp); break;
+    case V_MP: variant_set_float(variant, (float)(g_ctx_mp != 0)); break;
+    case V_RUN: variant_set_float(variant, (float)(g_ctx_mp == 2)); break;
+    case V_DEATHLOCK: variant_set_float(variant, (float)run_death_locked()); break;
     case V_DEATH: variant_set_float(variant, (float)g_mp_death); break;
     case V_REZON: variant_set_bool(variant, effective(P_REZ) >= 5.0f); break;
     /* With Iron Man chosen the page shows our own line ("Normal (Iron Man)") in place of the
@@ -2000,11 +2190,20 @@ static void get_call(fimpl_t *self, void *variant)
     case V_PRESET: variant_set_float(variant, (float)current_preset()); break;
     case V_IRON: variant_set_float(variant, (float)menu_iron()); break;
     case V_IRONLIVE: variant_set_float(variant, (float)iron_now()); break;
-    case V_LOCKED: variant_set_float(variant, (float)(!g_ctx_mp && g_in_game)); break;
+    case V_LOCKED: variant_set_float(variant, (float)(g_ctx_mp == 2 || (!g_ctx_mp && g_in_game))); break;
+    case V_ASFIGHT: case V_ASOBJ: case V_ASINV:
+        variant_set_bool(variant, g_as[menu_iron() != IRON_OFF] >> (var - V_ASFIGHT) & 1);
+        break;
     case V_ANY: variant_set_float(variant, (float)(g_on || menu_iron())); break;
     case V_NAME: {
         char name[64];
         menu_name(name, sizeof name);
+        variant_set_string(variant, name);
+        break;
+    }
+    case V_RUNNAME: {
+        char name[64];
+        run_name(name, sizeof name);
         variant_set_string(variant, name);
         break;
     }
@@ -2018,38 +2217,56 @@ static void get_call(fimpl_t *self, void *variant)
     }
 }
 
+static int is_tickbox(int var) { return var == V_REZON || (var >= V_ASFIGHT && var <= V_ASINV); }
+
+static void set_tickbox(int var, int on)
+{
+    if (var == V_REZON) {
+        mlog("menu: reconstruction tickbox %s", on ? "ticked" : "cleared");
+        menu_set_param(P_REZ, on ? 10.0f : 0.0f);
+        return;
+    }
+    int set = menu_iron() != IRON_OFF, bit = 1 << (var - V_ASFIGHT);
+    int now = on ? g_as[set] | bit : g_as[set] & ~bit;
+    if (now == g_as[set]) return;
+    g_as[set] = now;
+    mlog("menu: %s: autosave %s: %s", set ? "Iron Man and Hardcore games" : "normal games",
+         AS_NAME[var - V_ASFIGHT], on ? "on" : "off");
+    save_cfg();
+    dirty_all();
+}
+
 static void set_call(fimpl_t *self, void *variant)
 {
     int var = (int)self->var;
     float f = -1.0f;
-    if (var == V_REZON && *(int *)variant == 0x73) {
+    if (is_tickbox(var) && *(int *)variant == 0x73) {
         /* A tickbox sends its "value" text when ticked ("on") and empty text when not. */
         const uint8_t *str = (const uint8_t *)variant + 8;
         size_t len = *(const size_t *)(str + 16), cap = *(const size_t *)(str + 24);
         const char *txt = cap > 15 ? *(const char *const *)str : (const char *)str;
         int on = len > 0 && !(len == 1 && txt[0] == '0') && !(len == 5 && !memcmp(txt, "false", 5));
-        mlog("menu: reconstruction tickbox %s", on ? "ticked" : "cleared");
-        menu_set_param(P_REZ, on ? 10.0f : 0.0f);
+        set_tickbox(var, on);
         return;
     }
     if (!((unsigned char (*)(void *, float *))RVA(RVA_VARIANT_FLOAT))(variant, &f)) {
-        if (var == V_REZON) mlog("menu: reconstruction tickbox sent a value of type 0x%x that was not understood", *(int *)variant);
+        if (is_tickbox(var)) mlog("menu: tickbox %s sent a value of type 0x%x that was not understood", VAR_NAME[var], *(int *)variant);
         return;
     }
     if (var < NPARAM) { menu_set_param(var, f); return; }
     int n = (int)(f + 0.5f);
-    if (var == V_REZON) {
-        mlog("menu: reconstruction tickbox %s", n ? "ticked" : "cleared");
-        menu_set_param(P_REZ, n ? 10.0f : 0.0f);
+    if (is_tickbox(var)) {
+        set_tickbox(var, n != 0);
     } else if (var == V_DEATH) {
-        if ((n == 0 || n == 1) && n != g_mp_death) {
+        if ((n == 0 || n == 1) && n != g_mp_death && !run_death_locked()) {
             g_mp_death = n;
             mp_fix_iron();
+            run_touch();
             mlog("co-op menu: dead players %s", n ? "stay dead until revived" : "respawn on the level");
             dirty_all();
         }
     } else if (var == V_IRON) {
-        if (n < IRON_OFF || n > IRON_HARDCORE || n == menu_iron()) return;
+        if (n < IRON_OFF || n > IRON_HARDCORE || n == menu_iron() || g_ctx_mp == 2) return;
         if (g_ctx_mp) {
             g_mp_iron = n;
             if (n == IRON_HARDCORE && !g_mp_death) {
@@ -2139,10 +2356,16 @@ __asm__(".section .rdata,\"dr\"\n"
         ".incbin \"custom_difficulty/dialog_custom_difficulty.rml\"\n"
         "cd_dialog_rml_end:\n"
         ".byte 0\n"
+        "cd_autosave_rml:\n"
+        ".incbin \"custom_difficulty/dialog_extra_autosaves.rml\"\n"
+        "cd_autosave_rml_end:\n"
+        ".byte 0\n"
         ".text\n");
-extern const char cd_dialog_rml[], cd_dialog_rml_end[];
+extern const char cd_dialog_rml[], cd_dialog_rml_end[], cd_autosave_rml[], cd_autosave_rml_end[];
 
 #define DIALOG_FILE "dialog_custom_difficulty.rml"
+#define DIALOG_FILE_AS "dialog_extra_autosaves.rml"
+#define DIALOG_FILE_RUN "dialog_custom_difficulty_run.rml" /* same page, the host in a running co-op game */
 #define DIALOG_FILE_MP "dialog_custom_difficulty_mp.rml" /* same page, opened from the co-op lobby */
 
 static const char NEWGAME_INSERT[] =
@@ -2156,17 +2379,25 @@ static const char NEWGAME_INSERT[] =
     "Man: only autosaves.</span><span data-if=\"cd_iron == 2\"> Hardcore: only autosaves, and the "
     "save is deleted when you die for good.</span></div>\n            ";
 
-/* Replaces the Difficulty selector of the Options menu. */
+/* Replaces the Difficulty selector of the Options menu. The autosave ticks are also shown to a
+ * co-op host in the middle of a game; not to players who joined, whose game never saves. */
 static const char OPTIONS_LINK[] =
     "<menulink class=\"nav_auto hide_mp\" onclick=\"ev_dialog\" "
-    "kex-dialog-next=\"" DIALOG_FILE "\">Difficulty: {{ cd_name }}</menulink>";
+    "kex-dialog-next=\"" DIALOG_FILE "\">Difficulty: {{ cd_name }}</menulink>\n"
+    "                    <menulink class=\"nav_auto mp_host_only\" onclick=\"ev_dialog\" "
+    "kex-dialog-next=\"" DIALOG_FILE_RUN "\">Difficulty: {{ cd_run_name }}</menulink>\n"
+    "                    <menulink class=\"mp_peer_only\">Difficulty: {{ cd_run_name }}</menulink>\n"
+    "                    <menulink class=\"nav_auto hide_mp_peer\" onclick=\"ev_dialog\" "
+    "kex-dialog-next=\"" DIALOG_FILE_AS "\">Extra Autosaves</menulink>";
 
 /* Co-op host lobby: the chosen difficulty, in the empty space above the room code. */
 static const char LOBBY_LABEL[] =
     "<div data-model=\"shock2_options\" style=\"display: block; width: 290dp; text-align: center; "
     "font-family: Square721 BT; font-size: 22dp; line-height: 30dp; color: #c7c8d1;\">"
     "Difficulty:<br />{{ cd_mp_name }}"
-    "<div data-if=\"cd_death == 1\" style=\"display: block; font-size: 18dp;\">Stay dead until revived</div>"
+    /* The menu engine takes an element with a display style of its own as already hidden, so
+     * data-if must sit on one without. */
+    "<div data-if=\"cd_death == 1\"><div style=\"display: block; font-size: 18dp;\">Stay dead until revived</div></div>"
     "</div>\n"
     "                    ";
 
@@ -2386,12 +2617,25 @@ static uintptr_t hook_fi_open(void *self, const msstring_t *path)
     /* Without our variables the edited menus would refer to things that do not exist. */
     if (!g_vars_bound) return g_fi_open(self, path);
 
-    if (ieq(file, DIALOG_FILE) || ieq(file, DIALOG_FILE_MP)) {
-        g_ctx_mp = ieq(file, DIALOG_FILE_MP);
+    if (ieq(file, DIALOG_FILE_MP) || ieq(file, "multi_create_lobby.rml")) {
+        g_run_dirty = 0; /* the game it was for is over */
+        lobby_sel_restore();
+    }
+    if (ieq(file, DIALOG_FILE) || ieq(file, DIALOG_FILE_MP) || ieq(file, DIALOG_FILE_RUN)) {
+        if (ieq(file, DIALOG_FILE_RUN)) run_open();
+        else g_ctx_mp = ieq(file, DIALOG_FILE_MP);
         size_t len = (size_t)(cd_dialog_rml_end - cd_dialog_rml);
         char *copy = malloc(len + 1);
         if (!copy) return 0;
         memcpy(copy, cd_dialog_rml, len);
+        return vf_new(copy, len);
+    }
+    if (ieq(file, DIALOG_FILE_AS)) { /* only opened from the Options menu */
+        g_ctx_mp = 0;
+        size_t len = (size_t)(cd_autosave_rml_end - cd_autosave_rml);
+        char *copy = malloc(len + 1);
+        if (!copy) return 0;
+        memcpy(copy, cd_autosave_rml, len);
         return vf_new(copy, len);
     }
     if (ieq(file, "new_game.rml") || ieq(file, "options.rml") || ieq(file, "multi_create_lobby.rml") ||
@@ -2585,6 +2829,23 @@ __declspec(dllexport) int cd_test_classify(const float *v)
     return find_tier(t) + 10 * find_exact(t);
 }
 
+/* The autosave decision with the given tick boxes. */
+__declspec(dllexport) int cd_test_autosave(int normal, int ironman, int iron, int due, int clock, int bits)
+{
+    g_as[0] = normal;
+    g_as[1] = ironman;
+    return autosave_reasons(iron, due, clock, bits);
+}
+
+/* Which name a running co-op game's settings get: preset t (1..5), with one value made easier. */
+__declspec(dllexport) int cd_test_runcode(int t, int easier, int death)
+{
+    float v[NPARAM];
+    for (int p = 0; p < NPARAM; p++) v[p] = preset(t, p);
+    if (easier) v[P_COST] -= 0.05f;
+    return run_code(v, 1, death);
+}
+
 /* Runs the Hardcore delete against a mapped copy of the game exe: single player with the given
  * slot (coop = 0), or the co-op session number found in the image (coop = 1). Returns the number
  * of files deleted. Only for the offline test: it deletes real files in the save folder. */
@@ -2594,7 +2855,8 @@ __declspec(dllexport) int cd_test_wipe(HMODULE image, int slot, int coop, const 
     g_exe = (uint8_t *)image;
     if (!verify_image(g_exe)) return -1;
     g_run_slot = slot;
-    return hardcore_wipe(coop);
+    g_run_kind = coop & 2 ? 2 : 1; /* 2: a co-op game reaching the single-player path */
+    return hardcore_wipe(coop & 1);
 }
 
 /* Offline test of the Iron Man slot choice and save label: returns the slot a game that was

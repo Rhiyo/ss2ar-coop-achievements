@@ -68,6 +68,42 @@ int main(int argc, char **argv)
         else { printf("FAIL: %s: got %d, want %d\n", C[i].what, got, C[i].want); fails++; }
     }
 
+    typedef int (*autosave_fn)(int, int, int, int, int, int);
+    autosave_fn as = (autosave_fn)GetProcAddress(dll, "cd_test_autosave");
+    if (!as) { printf("FAIL: cd_test_autosave missing\n"); return 1; }
+    /* ticks of normal games, ticks of Iron Man games, mode, what happened, ms since the last save, state */
+    static const struct { int a[6]; int want; const char *what; } A[] = {
+        {{0, 7, 0, 7, 60000, 7}, 0, "normal game, nothing ticked: no autosave"},
+        {{1, 0, 0, 7, 60000, 7}, 1, "normal game, only fights ticked"},
+        {{2, 0, 0, 5, 60000, 7}, 0, "normal game, objectives ticked, none changed"},
+        {{0, 7, 1, 4, 60000, 7}, 4, "Iron Man uses its own ticks"},
+        {{7, 0, 2, 7, 60000, 7}, 0, "Hardcore, nothing ticked"},
+        {{7, 7, 1, 7, 29999, 7}, 0, "too soon after the last save"},
+        {{7, 7, 0, 7, 60000, 5}, 0, "in a fight"},
+        {{7, 7, 0, 7, 60000, 6}, 0, "dead"},
+        {{7, 7, 0, 7, 60000, 3}, 0, "training map"},
+    };
+    for (size_t i = 0; i < sizeof A / sizeof A[0]; i++) {
+        const int *a = A[i].a;
+        int got = as(a[0], a[1], a[2], a[3], a[4], a[5]);
+        if (got == A[i].want) printf("ok:   autosave: %s\n", A[i].what);
+        else { printf("FAIL: autosave: %s: got %d, want %d\n", A[i].what, got, A[i].want); fails++; }
+    }
+
+    typedef int (*runcode_fn)(int, int, int);
+    runcode_fn rc = (runcode_fn)GetProcAddress(dll, "cd_test_runcode");
+    if (!rc) { printf("FAIL: cd_test_runcode missing\n"); return 1; }
+    static const struct { int t, easier, death, want; const char *what; } R[] = {
+        {5, 0, 0, 5, "Multiplayer"}, {5, 0, 1, 11, "Multiplayer values, stay dead: Easy (Custom)"},
+        {4, 0, 1, 4, "Impossible, stay dead"}, {4, 0, 0, 0, "Impossible values, respawning: Custom"},
+        {4, 1, 1, 13, "Impossible, one value easier: Hard (Custom)"}, {1, 1, 1, 0, "easier than Easy: Custom"},
+    };
+    for (size_t i = 0; i < sizeof R / sizeof R[0]; i++) {
+        int got = rc(R[i].t, R[i].easier, R[i].death);
+        if (got == R[i].want) printf("ok:   co-op name: %s\n", R[i].what);
+        else { printf("FAIL: co-op name: %s: got %d, want %d\n", R[i].what, got, R[i].want); fails++; }
+    }
+
     static const char *names[4] = {"new_game.rml", "options.rml", "multi_create_lobby.rml", "sim.rml"};
     for (int k = 0; k < 4; k++) {
         size_t n, on;

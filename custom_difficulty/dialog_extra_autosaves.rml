@@ -1,0 +1,69 @@
+<rml>
+
+    <head>
+        <title>Extra Autosaves</title>
+        <link type="text/rcss" href="rml.rcss" />
+        <link type="text/rcss" href="sprites.rcss" />
+        <link type="text/rcss" href="shock2.rcss" />
+        <link type="text/template" href="tmpl/gamepad_disconnected.rml" />
+
+        <style>
+            .dialog_contents {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+            }
+
+            div.cd_note {
+                font-family: "Square721 BT";
+                font-size: 18dp;
+                line-height: 24dp;
+                color: #6c6cb1;
+                text-align: center;
+                width: 900dp;
+                margin-top: 10dp;
+                margin-bottom: 20dp;
+            }
+
+            div.cd_ticks {
+                width: 1010dp;
+                margin-top: 20dp;
+                margin-bottom: 20dp;
+            }
+        </style>
+    </head>
+
+    <body class="transparent modal">
+        <div class="dialog" data-model="shock2_options">
+            <div class="dialog_light"></div>
+            <div class="dialog_title">Extra Autosaves</div>
+            <div class="dialog_contents">
+                <div class="cd_note">The game itself only autosaves when you travel to another deck. These
+                    add more, once you are out of danger and at most every 30 seconds. You can change
+                    them at any time.</div>
+                <div class="cd_ticks">
+                    <input type="checkbox" class="nav_auto" name="cd_as_fight"
+                        data-checked="cd_as_fight" autofocus>After a fight</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_obj"
+                        data-checked="cd_as_obj">When an objective changes</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_inv"
+                        data-checked="cd_as_inv">When you pick up, use or spend something</input>
+                </div>
+                <div class="cd_note" data-if="cd_iron == 0">These ticks are for normal games. They overwrite
+                    the autosave, never your own saves. Iron Man and Hardcore games have their own ticks.</div>
+                <div class="cd_note" data-if="cd_iron != 0">These ticks are for Iron Man and Hardcore games.
+                    Normal games have their own.</div>
+            </div>
+            <div class="dialog_buttons">
+                <div class="dialog_help">
+                    <kex_cicon value="kscan_escape" />
+                    <kex_cicon value="ijsb_cancel" />$back
+                </div>
+                <div class="dialog_help">
+                    <kex_cicon value="imsb_left" />
+                    <kex_cicon value="ijsb_confirm" />$select
+                </div>
+            </div>
+        </div>
+    </body>
+</rml>

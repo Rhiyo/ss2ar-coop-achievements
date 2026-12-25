@@ -88,9 +88,15 @@
                     original difficulty presets. "Custom" alone means some setting is easier than
                     Easy; the game then treats it as Easy. "(Multiplayer)" means the settings are
                     exactly the ones co-op uses.</div>
-                <div class="cd_note" data-if="cd_mp == 1">Co-op normally uses the Multiplayer preset. These settings
+                <div class="cd_note" data-if="cd_run == 1">You are the host: changes apply to everyone in this
+                    game and are kept in its next save. Hit points and psi follow the next time the game
+                    works them out, for example after an upgrade. Loot already placed stays. Going
+                    below Impossible gives up Deus Ex Machina for this game.</div>
+                <div data-if="cd_mp == 1">
+                <div class="cd_note" data-if="cd_run == 0">Co-op normally uses the Multiplayer preset. These settings
                     apply to everyone when you start a new co-op game as host, and are saved with
                     it. Every player needs this mod installed.</div>
+                </div>
                 <div class="cd_list">
                     <div class="cd_heading">Presets</div>
                     <div class="cd_presets">
@@ -107,7 +113,11 @@
                     </div>
                     <div data-if="cd_mp == 1">
                         <div class="cd_heading">Death Without an Active Reconstruction Machine</div>
-                        <div class="cd_presets">
+                        <div class="cd_note" data-if="cd_dlock == 1">
+                            <span data-if="cd_death == 0">Respawn on the level.</span>
+                            <span data-if="cd_death == 1">Stay dead until revived.</span>
+                            This cannot be changed while a player is dead, or in a Hardcore game.</div>
+                        <div class="cd_presets" data-if="cd_dlock == 0">
                             <kex_button class="legend nav_auto cd_btn cd_wide" data-class-selected="cd_death == 0"
                                 data-event-click="cd_death = 0">Respawn on the level</kex_button>
                             <kex_button class="legend nav_auto cd_btn cd_wide" data-class-selected="cd_death == 1"
@@ -129,15 +139,13 @@
                                 data-event-click="cd_iron = 2">Hardcore</kex_button>
                         </div>
                         <div class="cd_note" data-if="cd_mp == 0">Iron Man: you cannot save. The game keeps one
-                            autosave: when you travel to another deck, after a fight, an objective, or
-                            picking up or spending something (always once you are out of danger), and
-                            when you end the game from the pause menu. Hardcore: Iron
-                            Man, and that save is deleted when you die without being reconstructed. Set
-                            for the whole game when it starts.</div>
+                            autosave, made when you travel to another deck and when you end the game from
+                            the pause menu. Extra Autosaves below adds more moments. Hardcore: Iron Man,
+                            and that save is deleted when you die without being reconstructed. Set for
+                            the whole game when it starts.</div>
                         <div class="cd_note" data-if="cd_mp == 1">Iron Man: the host cannot save. The session
-                            keeps one autosave: when the team travels to another deck, after a fight, an
-                            objective, or the host picking up or spending something (always once the
-                            host is out of danger), and when the host ends the game.
+                            keeps one autosave, made when the team travels to another deck and when the
+                            host ends the game. Extra Autosaves below adds more moments.
                             Hardcore: Iron Man, and the session's saves are deleted when the whole team
                             is dead. Hardcore turns on "Stay dead until revived".</div>
                     </div>
@@ -145,8 +153,23 @@
                         <span data-if="cd_iron == 0">Normal saving.</span>
                         <span data-if="cd_iron == 1">Iron Man: only autosaves.</span>
                         <span data-if="cd_iron == 2">Hardcore: only autosaves, and the save is deleted when you die
-                            without being reconstructed.</span>
+                            without being reconstructed (in co-op: when the whole team is dead).</span>
                         This was set when the game started and cannot be changed.</div>
+                    <div class="cd_heading">Extra Autosaves</div>
+                    <input type="checkbox" class="nav_auto" name="cd_as_fight"
+                        data-checked="cd_as_fight">After a fight</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_obj"
+                        data-checked="cd_as_obj">When an objective changes</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_inv"
+                        data-checked="cd_as_inv">When you pick up, use or spend something</input>
+                    <div class="cd_note">The game itself only autosaves when you travel to another deck. These
+                        add more, once you are out of danger and at most every 30 seconds.
+                        <span data-if="cd_iron == 0">They overwrite the Auto Save slot, never your own
+                            saves. Iron Man and Hardcore have their own ticks.</span>
+                        <span data-if="cd_iron != 0">These ticks are for Iron Man and Hardcore games;
+                            normal games have their own.</span>
+                        <span data-if="cd_mp == 1">In co-op the host's ticks count.</span>
+                        You can change them at any time.</div>
                     <div class="cd_heading">Modify Difficulty Settings</div>
                     <label class="range">
                         Upgrade cost (cyber modules)

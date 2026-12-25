@@ -4,10 +4,10 @@
 //
 //  Two jobs.
 //
-//  1. Iron Man / Hardcore (single player and co-op). Once a second this script tells the DLL whether
+//  1. Autosaves, Iron Man and Hardcore (single player and co-op). Once a second this script tells the DLL whether
 //     the player is alive and has been out of danger for a while. The DLL keeps the clock and asks the
 //     game for an autosave when both are true and something happened since the last one: a fight, an
-//     objective, or a change of the player's inventory. There is no timer. In co-op only the host's game saves.
+//     objective, or a change of the player's inventory, whichever the player ticked in the menu. There is no timer. In co-op only the host's game saves.
 //     Hardcore in co-op: when the whole team is dead the host's DLL deletes the session's saves and the
 //     game ends for everyone (see GameOver below). Hardcore in single player is handled by the DLL alone.
 //
@@ -41,7 +41,7 @@
 //
 //============================================================================================================
 
-print("[CDiff] custom_difficulty.nut 0.0.5-dev4 loading");
+print("[CDiff] custom_difficulty.nut 0.0.5-dev5 loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the
@@ -263,6 +263,8 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 		m_ironErr = false;     // a failure of the report was logged
 		m_ironHurt = false;    // there was a fight (or health was lost) since the last report
 		m_ironInv = null;      // inventory mark at the last report
+		m_diffTick = 0.0;      // co-op: seconds since the last look at the host's difficulty changes
+		m_diffChg = null;      // how many changes there were at the last look
 
 		function Init()
 		{
@@ -325,7 +327,7 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			return false;
 		}
 
-		// Iron Man / Hardcore: report this player's state to the DLL once a second. The DLL decides when
+		// Autosaves: report this player's state to the DLL once a second. The DLL decides when
 		// an autosave is due; it only asks for one while the player is alive, out of a fight (no enemy
 		// has been attacking a player, and no health was lost, for 10 seconds), and not on one of the two
 		// training maps.
@@ -377,6 +379,28 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			}
 		}
 
+		// Co-op: the host can change the difficulty during the game. The DLL writes it into the campaign
+		// variables, which the engine sends to everyone; this tells the player, and makes this machine
+		// use the new values now instead of whenever the game next reads its difficulty.
+		function DiffUpdate(dt)
+		{
+			m_diffTick += (dt > 0.1) ? 0.1 : dt;
+			if (m_diffTick < 1.0) return;
+			m_diffTick = 0.0;
+			if (CDiff.Dll("host")) CDiff.Dll("deadn_" + (m_deadPlayers.len() + (m_dead ? 1 : 0)));
+			local chg = CDiff.Dll("diffchg");
+			// Right after joining or loading the count is still arriving: that is not a change.
+			if (m_diffChg != null && chg > m_diffChg && m_sinceLoad >= 12.0) {
+				Quest.Get("Difficulty");
+				local c = CDiff.Dll("diffcode");
+				local names = ["Custom", "Easy", "Normal", "Hard", "Impossible", "Multiplayer"];
+				local text = (c >= 10) ? names[c - 10] + " (Custom)" : names[c];
+				CDiff.Log("the host changed the difficulty to " + text);
+				CDiff.Say("The host changed the difficulty: " + text);
+			}
+			m_diffChg = chg;
+		}
+
 		// A number that changes whenever the player's inventory does: every carried item and how many of
 		// it (nanites and cyber modules are items too). null if it cannot be read.
 		function InventoryMark(me)
@@ -405,6 +429,7 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			if (!Networking.IsMultiplayer()) return;
 			if (!CDiff.Dll("ping")) return;   // no DLL, nothing to do
 			if (m_over) { OverUpdate(dt); return; }
+			DiffUpdate(dt);
 
 			// A new deck. Dead players stay dead: they are rebuilt only if this deck's reconstruction
 			// machine is active (CheckRevive), otherwise they keep spectating. The other players' state

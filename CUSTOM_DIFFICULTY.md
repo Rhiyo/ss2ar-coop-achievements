@@ -1,7 +1,7 @@
 # Custom Difficulty for System Shock 2: 25th Anniversary Remaster
 
 Adds a **Custom Difficulty** screen to the game's own menus, with a slider for each number the
-difficulty level controls, and two save rules: **Iron Man** (autosaves only) and **Hardcore**
+difficulty level controls, tick boxes for **extra autosaves** in any game, and two save rules: **Iron Man** (autosaves only) and **Hardcore**
 (Iron Man, and the save is deleted when you die for good).
 
 > **Status: 0.0.4, lightly tested.** The menus have been used in the game on Steam under Proton,
@@ -11,9 +11,10 @@ difficulty level controls, and two save rules: **Iron Man** (autosaves only) and
 > with a dead player, and play between two real machines. Expect bugs. To back out, disable it in
 > the Mods menu.
 >
-> **Iron Man and Hardcore (0.0.5-dev4) have not been played yet.** They were written against the
-> game's code and pass the offline checks on both builds, nothing more. Back up your saves before
-> trying Hardcore.
+> **Iron Man, Hardcore and the extra autosaves (0.0.5-dev5) have barely been played.** They pass the
+> offline checks on both builds and a short co-op test with two copies over LAN. Back up your saves
+> before trying Hardcore, and don't use 0.0.5-dev4 for co-op Hardcore: when the whole team died it
+> could also delete a single-player save.
 >
 > Built for the **Steam and Epic Games builds of March 2026**; the log says which one it found. The
 > Epic build has only been checked offline against its exe, never played. On any other build the
@@ -86,6 +87,32 @@ The first five can't be 0 because the game reads 0 there as "not set" and falls 
 These seven numbers are everything in the game's difficulty table. The values shown are read from
 the game, so a mod that changes the table changes the presets too.
 
+## Extra autosaves
+
+The game itself only autosaves at one moment: when you travel to another map (a deck, or another
+part of a deck). That can be an hour or more apart. Three tick boxes under **Extra Autosaves** in
+the Custom Difficulty screen add more:
+
+- **After a fight:** the first quiet moment after an enemy attacked you, whether or not it hurt you.
+- **When an objective changes** (a new one, or one completed).
+- **When you pick up, use or spend something**, nanites and cyber modules included (which covers
+  hacking, repairing, modifying, buying and upgrading).
+
+They work in normal games too. **Normal games and Iron Man / Hardcore games have separate ticks:**
+none ticked at first for normal games, which is the stock game, and all ticked at first for Iron Man
+and Hardcore. The boxes shown belong to the kind of game chosen under **Saving** or being played. They can be
+changed at any time, also in the middle of a game, under **Options > Game > Extra Autosaves** (in
+co-op only the host has that entry), and are kept in `mods/custom_difficulty.cfg`, not in the save.
+
+An extra autosave only happens while you are alive, out of a fight and past the two training maps,
+and never less than 30 seconds after the previous save. "Out of a fight" means that for 10 seconds
+no enemy has been attacking you (the game's own record of what each creature, robot and turret is
+attacking; in co-op, attacking any player) and you have not lost health, which also covers
+radiation, toxins and falls. There is no timer.
+
+In a normal game they go to the usual Auto Save slot, which each autosave overwrites; your own saves
+are not touched. In co-op only the host's game saves, so the host's ticks and inventory count.
+
 ## Iron Man and Hardcore
 
 Under **Saving** in the Custom Difficulty screen. Chosen for a new game (in co-op: by the host in
@@ -102,26 +129,13 @@ the lobby) and fixed for that whole game: once it is running, the screen only sh
   Dying and being reconstructed changes nothing.
 - **The name** gets the rule added: "Easy (Custom) (Hardcore)", "Normal (Iron Man)".
 
-**When the autosave is made.** The game itself only autosaves at one moment: when you travel to
-another map (a deck, or another part of a deck). That can be an hour or more apart, so the mod adds
-more. These three only happen while you are alive, out of a fight and past the two training maps,
-and never less than 30 seconds after the previous one. "Out of a fight" means that for 10 seconds
-no enemy has been attacking you (the game's own record of what each creature, robot and turret is
-attacking; in co-op, attacking any player) and you have not lost health, which also covers
-radiation, toxins and falls.
-
-- **After a fight:** the first quiet moment after an enemy attacked you is saved, whether or not
-  it hurt you.
-- **After an objective changes** (a new one, or one completed).
-- **After your inventory changes:** you picked something up, used it, or spent nanites or cyber
-  modules (which covers hacking, repairing, modifying, buying and upgrading).
-
-There is no timer. If none of these happened, there is nothing a save would keep.
-- **When you choose End Game** in the pause menu, which reads **Save and End Game** in these games.
-  Not when you are dead.
+**When the autosave is made.** When you travel to another map, as in the stock game; at the moments
+ticked under [Extra autosaves](#extra-autosaves) (all of them unless you change it); and when you
+choose End Game in the pause menu, which reads **Save and End Game** in these games. Not when you
+are dead.
 
 Closing the game any other way (Alt+F4, a crash) loses what happened since the last autosave,
-which is little: at most the last fight or pick-up that was still waiting for a quiet moment.
+which is little with every box ticked, and everything since the last deck with none.
 
 **Things to know**
 
@@ -141,8 +155,7 @@ which is little: at most the last fight or pick-up that was still waiting for a 
   the Mods menu's list. Without the mod the game does not know the rule.
 
 **Co-op.** Only the host's game saves, so the rule is the host's: the session keeps its one
-autosave (when the team travels, after fights, objectives and the host's inventory changes once the host is out of danger, when the host
-ends the game). Hardcore needs a death that is final, so it turns on
+autosave (when the team travels, at the moments the host ticked, when the host ends the game). Hardcore needs a death that is final, so it turns on
 [Stay dead until revived](#stay-dead-until-revived); when the whole team is dead, the host's mod
 deletes every save of the session and the game ends for everyone instead of loading the last save.
 
@@ -182,7 +195,15 @@ everything else that depends on difficulty follows it:
   Session Name. It starts on the game's Multiplayer preset every time the game is launched.
 - **Lobby label:** the host sees "Difficulty: <name>" above the button. Joining players do not see
   it yet (TODO: it needs the host's choice sent to them before the game starts).
-- **When it applies:** when the host starts the game. It can't be changed during a co-op game.
+- **When it applies:** when the host starts the game.
+- **Changing it during the game:** the host only, under Options > Game > Difficulty in the pause
+  menu. The change goes to every player within a second or two, everyone is told on screen, and it
+  is kept in the session's next save. Joined players see the difficulty there but can't change it.
+  Upgrade, replicator and reconstruction prices follow at once; hit points and psi the next time
+  the game works them out (an upgrade, for example); loot already placed stays. "Stay dead until
+  revived" can't be switched while a player is dead or in a Hardcore game, and Iron Man and Hardcore
+  can't be changed at all. Tested with two copies over LAN, not over the internet.
+  Before the ship each player plays the opening alone: the page is only there once the players are together.
 - **Saved games:** the settings are stored in the co-op save. Loading that save uses them again;
   the lobby for a loaded session has no Difficulty button because nothing is chosen there.
 - **Every player needs the mod.** The host's values are sent to the other players through the
@@ -193,7 +214,8 @@ everything else that depends on difficulty follows it:
 - **Deus Ex Machina:** a new co-op session started on Impossible or Impossible (Custom), with
   "Stay dead until revived", is recorded in the campaign as counting as Impossible. With the
   [Co-op Achievements](README.md#co-op-achievements) mod, every player then gets Deus Ex Machina at
-  the ending. Untested: it needs a co-op run to the end.
+  the ending. If the host goes below Impossible during the game, the session stops counting, for
+  good. Untested: it needs a co-op run to the end.
 
 ### Stay dead until revived
 
@@ -260,7 +282,7 @@ The two talk through `Quest.Get("CDX_...")`, which the DLL answers locally.
   the save's custom values or, when the save has none, with the game's own table.
 - **Iron Man and Hardcore.** Every save the game writes goes through one function. The mod hooks
   it and, in an Iron Man game, lets only the autosave through; in single player it sends that save to the game's own
-  numbered slot and adds the rule to its description. The timed autosave sets the
+  numbered slot and adds the rule to its description. An extra autosave sets the
   same flag the game sets after a map change, so the game makes the save itself on its next frame.
   The pause menu's End Game is pointed at a function that saves first. The rule is the campaign
   variable `CDiffIron` (1 Iron Man, 2 Hardcore), written when the game starts. Hardcore deletes
