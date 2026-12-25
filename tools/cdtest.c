@@ -77,6 +77,8 @@ int main(int argc, char **argv)
         {{1, 0, 0, 7, 60000, 7}, 1, "normal game, only fights ticked"},
         {{2, 0, 0, 5, 60000, 7}, 0, "normal game, objectives ticked, none changed"},
         {{0, 7, 1, 4, 60000, 7}, 4, "Iron Man uses its own ticks"},
+        {{8, 0, 0, 4, 60000, 7}, 0, "normal game, spending ticked, only looted"},
+        {{8, 0, 0, 8, 60000, 7}, 8, "normal game, spending ticked, spent something"},
         {{7, 0, 2, 7, 60000, 7}, 0, "Hardcore, nothing ticked"},
         {{7, 7, 1, 7, 29999, 7}, 0, "too soon after the last save"},
         {{7, 7, 0, 7, 60000, 5}, 0, "in a fight"},

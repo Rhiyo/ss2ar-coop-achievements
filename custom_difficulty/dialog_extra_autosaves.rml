@@ -47,7 +47,9 @@
                     <input type="checkbox" class="nav_auto" name="cd_as_obj"
                         data-checked="cd_as_obj">When an objective changes</input>
                     <input type="checkbox" class="nav_auto" name="cd_as_inv"
-                        data-checked="cd_as_inv">When you pick up, use or spend something</input>
+                        data-checked="cd_as_inv">When you pick up or use something</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_spend"
+                        data-checked="cd_as_spend">When you spend nanites or cyber modules</input>
                 </div>
                 <div class="cd_note" data-if="cd_iron == 0">These ticks are for normal games. They overwrite
                     the autosave, never your own saves. Iron Man and Hardcore games have their own ticks.</div>

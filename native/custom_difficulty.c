@@ -48,7 +48,7 @@
 #define MOD_LOG_NAME "custom_difficulty.log"
 #include "common.h"
 
-#define CD_VERSION "0.0.5-dev5"
+#define CD_VERSION "0.0.5-dev6"
 
 static uint8_t *g_exe;
 #define RVA(x) (g_exe + (uint32_t)(x))
@@ -242,9 +242,9 @@ static int g_iron_due;
 /* Which of those make an autosave: the player's tick boxes. One set for normal games ([0], none
  * ticked at first, which is the stock game) and one for Iron Man and Hardcore ([1], all ticked at
  * first, since those games have no other saves). Changeable at any time, also during a game. */
-#define AS_ALL 7
+#define AS_ALL 15 /* 1 fight, 2 objective, 4 picked up or used, 8 spent nanites or cyber modules */
 static int g_as[2] = {0, AS_ALL};
-static const char *const AS_NAME[3] = {"after a fight", "when an objective changes", "when the inventory changes"};
+static const char *const AS_NAME[4] = {"after a fight", "when an objective changes", "when something is picked up or used", "when nanites or cyber modules are spent"};
 #define IRON_MIN_GAP_MS (30 * 1000) /* never two autosaves closer together than this */
 static const char *const IRON_NAME[3] = {"off", "Iron Man", "Hardcore"};
 
@@ -335,7 +335,7 @@ static void save_cfg(void)
 {
     if (!g_cfg_path[0]) return;
     char buf[640];
-    int n = snprintf(buf, sizeof buf, "custom=%d\r\niron=%d\r\nautosave=%d\r\nautosave_iron=%d\r\n",
+    int n = snprintf(buf, sizeof buf, "custom=%d\r\niron=%d\r\nautosave=%d\r\nautosave_iron=%d\r\nautosave_ticks=4\r\n",
                      g_on, g_iron, g_as[0], g_as[1]);
     if (g_have_last)
         for (int p = 0; p < NPARAM; p++)
@@ -360,7 +360,7 @@ static void load_cfg(void)
     ReadFile(h, buf, sizeof buf - 1, &got, NULL);
     CloseHandle(h);
     buf[got] = 0;
-    int on = 0, seen = 0, seen_rez = 0;
+    int on = 0, seen = 0, seen_rez = 0, ticks = 3;
     for (char *line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
         char *eq = strchr(line, '=');
         if (!eq) continue;
@@ -368,6 +368,7 @@ static void load_cfg(void)
         int v = atoi(eq + 1);
         if (!strcmp(line, "custom")) on = v != 0;
         if (!strcmp(line, "iron") && v >= 0 && v <= 2) g_iron = v;
+        if (!strcmp(line, "autosave_ticks")) ticks = v;
         if (!strcmp(line, "autosave") && v >= 0 && v <= AS_ALL) g_as[0] = v;
         if (!strcmp(line, "autosave_iron") && v >= 0 && v <= AS_ALL) g_as[1] = v;
         for (int p = 0; p < NPARAM; p++)
@@ -376,6 +377,9 @@ static void load_cfg(void)
                 if (p == P_REZ) seen_rez = 1; else seen++;
             }
     }
+    /* 0.0.5-dev5 had one tick for picking up, using and spending: it becomes both. */
+    if (ticks < 4)
+        for (int i = 0; i < 2; i++) if (g_as[i] & 4) g_as[i] |= 8;
     (void)seen_rez; /* a file from before this setting existed keeps the Normal value */
     if (seen == NPARAM - 1) {
         memcpy(g_last, g_cur, sizeof g_last);
@@ -1031,8 +1035,9 @@ static int request_autosave(void)
     if (!game_can_save()) return 0;
     *(uint8_t *)RVA(RVA_AUTOSAVE_FLAG) = 1;
     int iron = iron_now();
-    mlog("%s: autosave requested (%s%s%s)", iron ? IRON_NAME[iron] : "normal game", g_iron_due & 1 ? "fight over " : "",
-         g_iron_due & 2 ? "objective changed " : "", g_iron_due & 4 ? "inventory changed" : "");
+    mlog("%s: autosave requested (%s%s%s%s)", iron ? IRON_NAME[iron] : "normal game", g_iron_due & 1 ? "fight over " : "",
+         g_iron_due & 2 ? "objective changed " : "", g_iron_due & 4 ? "picked up or used something " : "",
+         g_iron_due & 8 ? "spent something " : "");
     g_iron_clock = 0;
     g_iron_due = 0;
     return 1;
@@ -1134,7 +1139,7 @@ static int autosave_reasons(int iron, int due, int clock, int bits)
 
 /* The script part reports once a second while a game runs. bits: 1 this player is alive, 2 no
  * fight for a while (no enemy attacking, no health lost), 4 this is a map worth saving on, 8 there
- * was a fight since the last report, 16 the player's inventory changed since the last report. An autosave is asked for
+ * was a fight since the last report, 16 the player picked up or used something, 32 the player spent nanites or cyber modules. An autosave is asked for
  * when the first three are set, something ticked happened since the last save (g_iron_due) and the last
  * save is at least 30 seconds old. Returns bits for the script:
  * 1 tell the player a manual save was refused. */
@@ -1161,6 +1166,7 @@ static int iron_report(int bits)
     if (!iron) g_iron_msg = 0;
     if (bits & 8) g_iron_due |= 1;
     if (bits & 16) g_iron_due |= 4;
+    if (bits & 32) g_iron_due |= 8;
     if (g_iron_msg & 1) { g_iron_msg &= ~1; out |= 1; }
     g_iron_clock += (int)step;
     int coop = run_is_coop();
@@ -2111,7 +2117,8 @@ enum {
     V_LOCKED,      /* 1 while a single-player game is running: Iron Man can no longer be changed */
     V_ASFIGHT,     /* tickboxes: autosave after a fight, */
     V_ASOBJ,       /* when an objective changes, */
-    V_ASINV,       /* when the inventory changes (keep these three together) */
+    V_ASINV,       /* when something is picked up or used, */
+    V_ASSPEND,     /* when nanites or cyber modules are spent (keep these four together) */
     V_RUN,         /* 1 while the dialog is the host's in a running co-op game */
     V_DEATHLOCK,   /* 1 while "stay dead" cannot be changed there */
     V_RUNNAME,     /* text: the running co-op game's difficulty */
@@ -2121,7 +2128,7 @@ enum {
 static const char *const VAR_NAME[NVAR] = {
     "cd_cost", "cd_hp", "cd_hp_end", "cd_psi", "cd_psi_stat", "cd_loot", "cd_repl", "cd_rez",
     "cd_on", "cd_stock", "cd_preset", "cd_mp", "cd_name", "cd_mp_name", "cd_death", "cd_rez_on",
-    "cd_iron", "cd_iron_live", "cd_locked", "cd_as_fight", "cd_as_obj", "cd_as_inv",
+    "cd_iron", "cd_iron_live", "cd_locked", "cd_as_fight", "cd_as_obj", "cd_as_inv", "cd_as_spend",
     "cd_run", "cd_dlock", "cd_run_name", "cd_any",
 };
 
@@ -2191,7 +2198,7 @@ static void get_call(fimpl_t *self, void *variant)
     case V_IRON: variant_set_float(variant, (float)menu_iron()); break;
     case V_IRONLIVE: variant_set_float(variant, (float)iron_now()); break;
     case V_LOCKED: variant_set_float(variant, (float)(g_ctx_mp == 2 || (!g_ctx_mp && g_in_game))); break;
-    case V_ASFIGHT: case V_ASOBJ: case V_ASINV:
+    case V_ASFIGHT: case V_ASOBJ: case V_ASINV: case V_ASSPEND:
         variant_set_bool(variant, g_as[menu_iron() != IRON_OFF] >> (var - V_ASFIGHT) & 1);
         break;
     case V_ANY: variant_set_float(variant, (float)(g_on || menu_iron())); break;
@@ -2217,7 +2224,7 @@ static void get_call(fimpl_t *self, void *variant)
     }
 }
 
-static int is_tickbox(int var) { return var == V_REZON || (var >= V_ASFIGHT && var <= V_ASINV); }
+static int is_tickbox(int var) { return var == V_REZON || (var >= V_ASFIGHT && var <= V_ASSPEND); }
 
 static void set_tickbox(int var, int on)
 {

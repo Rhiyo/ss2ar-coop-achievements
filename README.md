@@ -259,7 +259,7 @@ Full description: [CUSTOM_DIFFICULTY.md](CUSTOM_DIFFICULTY.md).
   Machina, in co-op too when Co-op Achievements is installed (see
   [Deus Ex Machina in co-op](#deus-ex-machina-in-co-op)).
 - **Extra autosaves** (0.0.5-dev5, barely played): tick boxes for an autosave after a fight, when an
-  objective changes, and when you pick up, use or spend something. For normal games too.
+  objective changes, when you pick up or use something, and when you spend nanites or cyber modules. For normal games too.
 - **Iron Man and Hardcore** (0.0.5-dev5, barely played): Iron Man removes saving and keeps one
   autosave (on map changes, at the ticked moments, and when you end the game); Hardcore also deletes that save when you die for good. The name shows it, for example
   "Easy (Custom) (Hardcore)".

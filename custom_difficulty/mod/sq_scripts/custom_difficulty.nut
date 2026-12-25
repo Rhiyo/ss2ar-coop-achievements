@@ -41,7 +41,7 @@
 //
 //============================================================================================================
 
-print("[CDiff] custom_difficulty.nut 0.0.5-dev5 loading");
+print("[CDiff] custom_difficulty.nut 0.0.5-dev6 loading");
 
 // Nightdive's ND script library must exist before this file can run. The game loads the mods at the
 // end of the Mods menu's list first, so this file can run before the library does. In that case the
@@ -262,7 +262,7 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 		m_ironInFight = false; // an enemy was attacking a player at the last check
 		m_ironErr = false;     // a failure of the report was logged
 		m_ironHurt = false;    // there was a fight (or health was lost) since the last report
-		m_ironInv = null;      // inventory mark at the last report
+		m_ironInv = null;      // what the player carried at the last report
 		m_diffTick = 0.0;      // co-op: seconds since the last look at the host's difficulty changes
 		m_diffChg = null;      // how many changes there were at the last look
 
@@ -365,10 +365,15 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			if (map.find("earth") == null && map.find("station") == null) bits = bits | 4;
 			if (m_ironHurt) bits = bits | 8;
 			m_ironHurt = false;
-			// Picked up, used or spent something? One number for everything the player carries.
+			// Spent something (nanites or cyber modules went down), or picked up or used something?
 			local inv = InventoryMark(me);
 			if (inv != null) {
-				if (m_ironInv != null && inv != m_ironInv) bits = bits | 16;
+				if (m_ironInv != null) {
+					local spent = inv.nanites < m_ironInv.nanites || inv.modules < m_ironInv.modules;
+					if (spent) bits = bits | 32;
+					if (inv.items != m_ironInv.items || inv.nanites > m_ironInv.nanites
+						|| inv.modules > m_ironInv.modules) bits = bits | 16;
+				}
 				m_ironInv = inv;
 			}
 			CDiff.Dll("ironme_" + me);   // lets the DLL ask the game whether this player is dying
@@ -401,19 +406,23 @@ if (!("Wait" in ::NDLate)) ::NDLate.Wait <- function(tag, body)
 			m_diffChg = chg;
 		}
 
-		// A number that changes whenever the player's inventory does: every carried item and how many of
-		// it (nanites and cyber modules are items too). null if it cannot be read.
+		// What the player carries: nanites, cyber modules, and one number that changes whenever the
+		// other items or how many of them do. null if it cannot be read.
 		function InventoryMark(me)
 		{
 			try {
-				local mark = 0;
+				local r = {items = 0, nanites = 0, modules = 0};
 				foreach (l in Link.GetAll(LinkTools.LinkKindNamed("Contains"), me, 0)) {
 					local it = sLink(l).To();
 					local n = 1;
 					try { n = Property.Get(it, "StackCount").tointeger(); } catch (e) {}
-					mark = (mark * 31 + it * 7 + n) & 0x3fffffff;
+					local name = "";
+					try { name = ShockGame.GetArchetypeName(it).tolower(); } catch (e) {}
+					if (name.find("nanite") != null) r.nanites += n;
+					else if (name.find("fakecookie") != null || name.find("fake cookie") != null) r.modules += n;
+					else r.items = (r.items * 31 + it * 7 + n) & 0x3fffffff;
 				}
-				return mark;
+				return r;
 			} catch (e) {
 				return null;
 			}

@@ -161,7 +161,9 @@
                     <input type="checkbox" class="nav_auto" name="cd_as_obj"
                         data-checked="cd_as_obj">When an objective changes</input>
                     <input type="checkbox" class="nav_auto" name="cd_as_inv"
-                        data-checked="cd_as_inv">When you pick up, use or spend something</input>
+                        data-checked="cd_as_inv">When you pick up or use something</input>
+                    <input type="checkbox" class="nav_auto" name="cd_as_spend"
+                        data-checked="cd_as_spend">When you spend nanites or cyber modules</input>
                     <div class="cd_note">The game itself only autosaves when you travel to another deck. These
                         add more, once you are out of danger and at most every 30 seconds.
                         <span data-if="cd_iron == 0">They overwrite the Auto Save slot, never your own

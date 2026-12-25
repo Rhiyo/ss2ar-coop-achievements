@@ -90,13 +90,13 @@ the game, so a mod that changes the table changes the presets too.
 ## Extra autosaves
 
 The game itself only autosaves at one moment: when you travel to another map (a deck, or another
-part of a deck). That can be an hour or more apart. Three tick boxes under **Extra Autosaves** in
+part of a deck). That can be an hour or more apart. Four tick boxes under **Extra Autosaves** in
 the Custom Difficulty screen add more:
 
 - **After a fight:** the first quiet moment after an enemy attacked you, whether or not it hurt you.
 - **When an objective changes** (a new one, or one completed).
-- **When you pick up, use or spend something**, nanites and cyber modules included (which covers
-  hacking, repairing, modifying, buying and upgrading).
+- **When you pick up or use something.** The most frequent one while looting.
+- **When you spend nanites or cyber modules:** buying, hacking, repairing, modifying and upgrading.
 
 They work in normal games too. **Normal games and Iron Man / Hardcore games have separate ticks:**
 none ticked at first for normal games, which is the stock game, and all ticked at first for Iron Man

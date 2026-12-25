@@ -1,6 +1,6 @@
 {
 	"title": "Custom Difficulty",
-	"version": "0.0.5-dev5",
+	"version": "0.0.5-dev6",
 	"description": "Adds a Custom Difficulty screen to the game's menus (New Game, Options, and the host's co-op lobby), with a slider for every number the difficulty controls, the co-op option \"Stay dead until revived\" with spectating, and Iron Man / Hardcore (autosaves only; Hardcore deletes the save when you die for good). Needs custom_difficulty.dll in the mods folder and winhttp.dll in the game folder (on Linux/Steam Deck also the launch option WINEDLLOVERRIDES=\"winhttp=n,b\" %command%). In co-op every player needs it.",
 	"author": "Rhiyo",
 	"requirements": []
